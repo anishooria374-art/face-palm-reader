@@ -1,0 +1,2923 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Face Expression & Age Detector</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=Fraunces:ital,opsz,wght@0,9..144,600;1,9..144,500&family=JetBrains+Mono:wght@400;600&display=swap">
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/dist/face-api.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
+<style>
+  /* Layout: app shell. Header bar, then a scanner stage (left) beside a live readout panel (right); stacks on phones.
+     Look: a midnight-teal reading room with brass instrument accents. */
+  :root {
+    --ink: #0c1214; --ink-2: #131c1f; --ink-3: #1b272b; --line: #283639;
+    --paper: #ece4d4; --muted: #8fa09c; --brass: #e0a84a; --brass-soft: rgba(224, 168, 74, 0.14); --on-brass: #1a1305;
+    --coral: #ff7a59; --ok: #5fd39a; --warn: #f2c14e; --err: #ff6b6b;
+    --f-display: "Fraunces", Georgia, "Times New Roman", serif;
+    --f-body: "DM Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --f-mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+    --r: 16px;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0; min-height: 100vh;
+    background: var(--ink); color: var(--paper);
+    font-family: var(--f-body); font-size: 15px; line-height: 1.5;
+    background-image:
+      radial-gradient(1100px 560px at -10% -20%, rgba(224, 168, 74, 0.09), transparent 60%),
+      radial-gradient(900px 600px at 110% 110%, rgba(64, 160, 150, 0.10), transparent 60%);
+    background-attachment: fixed;
+  }
+  :focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
+  .shell {
+    max-width: 1280px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px;
+    padding-block: 20px 48px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  .mono { font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+  .muted { color: var(--muted); }
+  .small { font-size: 0.82rem; }
+  .eyebrow { font: 600 0.68rem var(--f-mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); margin: 0 0 8px; }
+
+  /* ---------- header ---------- */
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .brand .mark { width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; font-size: 21px;
+    background: var(--brass-soft); border: 1px solid rgba(224, 168, 74, 0.35); flex: none; }
+  .brand h1 { margin: 0; font: 600 clamp(1.15rem, 2.3vw, 1.6rem) var(--f-display); letter-spacing: -0.01em; text-wrap: balance; }
+  .brand p { margin: 0; font-size: 0.82rem; color: var(--muted); }
+  .top-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .modes { position: relative; display: inline-grid; grid-template-columns: repeat(3, 1fr); padding: 4px;
+    background: var(--ink-2); border: 1px solid var(--line); border-radius: 999px; }
+  .modes button { position: relative; z-index: 1; background: none; border: 0; color: var(--muted); cursor: pointer;
+    font: 600 0.92rem var(--f-body); padding: 8px 20px; border-radius: 999px; transition: color 0.25s; white-space: nowrap; }
+  .modes button[aria-selected="true"] { color: var(--on-brass); }
+  .modes .pill { position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc((100% - 8px) / 3); border-radius: 999px;
+    background: var(--brass); transition: transform 0.4s cubic-bezier(0.3, 1.4, 0.5, 1); }
+  .modes[data-mode="palm"] .pill { transform: translateX(100%); }
+  .modes[data-mode="draw"] .pill { transform: translateX(200%); }
+  .icon-btn { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; cursor: pointer;
+    background: var(--ink-2); border: 1px solid var(--line); color: var(--paper); font-size: 17px; transition: opacity 0.2s, border-color 0.2s; }
+  .icon-btn:hover { border-color: rgba(224, 168, 74, 0.5); }
+  .icon-btn[aria-pressed="false"] { opacity: 0.4; }
+  .status-pill { display: inline-flex; align-items: center; gap: 8px; padding: 7px 11px; border-radius: 999px;
+    background: var(--ink-2); border: 1px solid var(--line); font: 500 0.74rem var(--f-mono); color: var(--muted); white-space: nowrap; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex: none; }
+  .dot.ok { background: var(--ok); }
+  .dot.err { background: var(--err); }
+  .dot.loading { animation: pulse 1s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: 0.25; } }
+
+  /* ---------- layout ---------- */
+  .layout { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr); gap: 18px; align-items: start; }
+  @media (max-width: 920px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+  .left { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  @media (min-width: 921px) { .left { position: sticky; top: 16px; } }
+
+  /* ---------- stage ---------- */
+  .stage { position: relative; min-height: 440px; border-radius: 22px; overflow: hidden; display: grid; place-items: center; padding: 14px;
+    background: radial-gradient(600px 300px at 50% 0%, rgba(224, 168, 74, 0.06), transparent 70%), var(--ink-2);
+    border: 1px solid var(--line); transition: border-color 0.2s, box-shadow 0.2s; }
+  .stage.dragging { border-color: var(--brass); box-shadow: inset 0 0 0 4px var(--brass-soft); }
+  .tick { position: absolute; width: 18px; height: 18px; border-color: rgba(224, 168, 74, 0.55); border-style: solid; pointer-events: none; }
+  .tick.tl { top: 10px; left: 10px; border-width: 2px 0 0 2px; border-top-left-radius: 6px; }
+  .tick.tr { top: 10px; right: 10px; border-width: 2px 2px 0 0; border-top-right-radius: 6px; }
+  .tick.bl { bottom: 10px; left: 10px; border-width: 0 0 2px 2px; border-bottom-left-radius: 6px; }
+  .tick.br { bottom: 10px; right: 10px; border-width: 0 2px 2px 0; border-bottom-right-radius: 6px; }
+  .media { position: relative; display: inline-block; line-height: 0; max-width: 100%; }
+  .media video, .media img { display: block; max-width: 100%; max-height: min(68vh, 620px); border-radius: 14px; }
+  .media video { transform: scaleX(-1); }
+  .media canvas { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 14px; }
+  .media.board-mode { display: block; width: 100%; }
+  .board { width: 100%; aspect-ratio: 16 / 9; max-height: min(68vh, 620px); border-radius: 14px; display: grid; place-items: center;
+    background: radial-gradient(circle, rgba(236, 228, 212, 0.09) 1px, transparent 1.6px) 0 0 / 22px 22px, #0f1719; }
+  .board-hint { line-height: 1.6; text-align: center; color: var(--muted); padding: 20px; pointer-events: none; max-width: 40ch; }
+  .board-hint b { color: var(--paper); font: 600 1.3rem var(--f-display); display: block; margin-bottom: 4px; }
+  .media.draw-mode #overlay { cursor: crosshair; touch-action: none; }
+  .scan { position: absolute; inset: 0; overflow: hidden; border-radius: 14px; pointer-events: none; display: none; }
+  .scan::after { content: ""; position: absolute; left: 0; right: 0; height: 32%;
+    background: linear-gradient(to bottom, transparent, rgba(224, 168, 74, 0.28), transparent);
+    animation: sweep 1.3s linear infinite; }
+  .media.scanning .scan { display: block; }
+  @keyframes sweep { from { transform: translateY(-100%); } to { transform: translateY(320%); } }
+  .flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; border-radius: 22px; }
+  .flash.go { animation: flash 0.45s ease-out; }
+  @keyframes flash { 0% { opacity: 0.75; } 100% { opacity: 0; } }
+
+  .drop { display: grid; justify-items: center; gap: 14px; text-align: center; max-width: 470px; padding: 28px 12px; }
+  .orb { width: 124px; height: 124px; border-radius: 50%; display: grid; place-items: center; font-size: 54px; position: relative;
+    background: radial-gradient(circle at 35% 30%, rgba(224, 168, 74, 0.35), rgba(224, 168, 74, 0.05) 60%, transparent 70%);
+    border: 1px solid rgba(224, 168, 74, 0.35); animation: float 4s ease-in-out infinite; }
+  .orb::after { content: ""; position: absolute; inset: -10px; border-radius: 50%; border: 1px dashed rgba(224, 168, 74, 0.3); animation: spin 18s linear infinite; }
+  @keyframes float { 50% { transform: translateY(-6px); } }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .drop h2 { margin: 0; font: 600 1.7rem var(--f-display); text-wrap: balance; }
+  .drop p { margin: 0; color: var(--muted); max-width: 46ch; }
+  .drop .row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+  .drop .hint { font-size: 0.78rem; color: var(--muted); }
+
+  .hud { position: absolute; top: 14px; left: 16px; right: 16px; display: flex; justify-content: space-between; gap: 8px; pointer-events: none; }
+  .badge { font: 600 0.68rem var(--f-mono); letter-spacing: 0.08em; text-transform: uppercase; padding: 5px 9px; border-radius: 8px;
+    background: rgba(12, 18, 20, 0.72); backdrop-filter: blur(6px); border: 1px solid var(--line); color: var(--paper); display: inline-flex; align-items: center; gap: 6px; }
+  .badge.live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--coral); animation: pulse 1s infinite; }
+  .callout { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); pointer-events: none; max-width: calc(100% - 32px);
+    padding: 10px 16px; border-radius: 14px; background: rgba(12, 18, 20, 0.82); backdrop-filter: blur(8px); border: 1px solid rgba(224, 168, 74, 0.4);
+    font-weight: 600; text-align: center; display: flex; align-items: center; gap: 10px; }
+  .callout .big { font-size: 30px; line-height: 1; }
+
+  /* full screen */
+  .fs-btn { position: absolute; right: 14px; bottom: 14px; z-index: 6; width: 40px; height: 40px; border-radius: 12px; cursor: pointer;
+    display: grid; place-items: center; font-size: 18px; color: var(--paper); background: rgba(12, 18, 20, 0.75); backdrop-filter: blur(6px);
+    border: 1px solid var(--line); transition: border-color 0.2s, transform 0.15s; }
+  .fs-btn:hover { border-color: var(--brass); transform: scale(1.06); }
+  .fs-bar { display: none; }
+  .stage.is-fs { position: fixed; inset: 0; z-index: 90; width: 100%; height: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; background: #000; }
+  body.fs-open .left { position: static; }          /* a sticky parent would trap the stage under the page */
+  body.fs-open { overflow: hidden; }
+  .stage.is-fs .tick { display: none; }
+  .stage.is-fs .media video, .stage.is-fs .media img { max-width: none; max-height: none; border-radius: 0;
+    width: min(100vw, calc(100vh * var(--ar, 1.7778))); height: auto; }
+  .stage.is-fs .media canvas, .stage.is-fs .scan { border-radius: 0; }
+  .stage.is-fs .media.board-mode { width: min(100vw, calc(100vh * 16 / 9)); }
+  .stage.is-fs .board { max-height: none; border-radius: 0; }
+  .stage.is-fs .hud { top: calc(14px + env(safe-area-inset-top, 0px)); left: max(16px, env(safe-area-inset-left, 0px)); right: max(70px, env(safe-area-inset-right, 0px)); }
+  .stage.is-fs .fs-btn { top: calc(14px + env(safe-area-inset-top, 0px)); bottom: auto; right: max(14px, env(safe-area-inset-right, 0px)); }
+  .stage.is-fs .callout { bottom: calc(92px + env(safe-area-inset-bottom, 0px)); }
+  .stage.is-fs .fs-bar { display: flex; position: absolute; z-index: 6; left: 50%; transform: translateX(-50%);
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px)); max-width: calc(100% - 32px);
+    gap: 6px; padding: 7px; flex-wrap: nowrap; overflow-x: auto; align-items: center; border-radius: 16px;
+    background: rgba(12, 18, 20, 0.82); backdrop-filter: blur(10px); border: 1px solid var(--line); }
+  .fs-bar .btn { flex: none; white-space: nowrap; }
+  .fs-bar .sep { width: 1px; align-self: stretch; background: var(--line); margin: 2px 2px; }
+  .fs-bar [aria-pressed="true"] { background: var(--brass); color: var(--on-brass); border-color: transparent; }
+  .ink-dot { width: 14px; height: 14px; border-radius: 50%; display: inline-block; box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.25); }
+  #confettiCanvas { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 95; }
+  .stage.is-fs .toasts { z-index: 96; }
+  .controls { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; padding: 10px 15px; border-radius: 12px;
+    font: 600 0.9rem var(--f-body); color: var(--paper); background: var(--ink-3); border: 1px solid var(--line);
+    transition: transform 0.12s, border-color 0.2s, background 0.2s; }
+  .btn:hover { border-color: rgba(224, 168, 74, 0.55); }
+  .btn:active { transform: scale(0.97); }
+  .btn.primary { background: var(--brass); color: var(--on-brass); border-color: transparent; }
+  .btn.primary:hover { background: #ebb85d; }
+  .btn.small { padding: 7px 11px; font-size: 0.82rem; border-radius: 10px; }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  kbd { font: 500 0.66rem var(--f-mono); padding: 1px 5px; border-radius: 5px; border: 1px solid currentColor; opacity: 0.55; }
+
+  .film-wrap { display: grid; gap: 6px; }
+  .film { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+  .film button { flex: none; width: 104px; aspect-ratio: 4 / 3; padding: 0; border-radius: 10px; overflow: hidden; cursor: pointer;
+    border: 1px solid var(--line); background: var(--ink-2); animation: rise 0.35s ease-out both; }
+  .film button:hover { border-color: var(--brass); }
+  .film img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+  /* ---------- panel ---------- */
+  .panel { background: var(--ink-2); border: 1px solid var(--line); border-radius: 22px; padding: 18px; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+  .empty-panel h3 { margin: 0 0 6px; font: 600 1.25rem var(--f-display); }
+  .empty-panel p { margin: 0 0 12px; color: var(--muted); }
+  .features { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .features li { display: grid; grid-template-columns: 34px 1fr; gap: 10px; align-items: start; font-size: 0.9rem; }
+  .features li span:first-child { width: 34px; height: 34px; border-radius: 10px; background: var(--ink-3); display: grid; place-items: center; font-size: 17px; }
+  .features b { display: block; }
+  .features small { color: var(--muted); }
+
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip { font: 600 0.78rem var(--f-body); padding: 5px 11px; border-radius: 999px; cursor: pointer; border: 1px solid var(--line); background: none; color: var(--muted); }
+  .chip[aria-pressed="true"] { background: var(--paper); color: var(--ink); border-color: var(--paper); }
+
+  .hero { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 14px; border-radius: var(--r); background: var(--ink-3); }
+  .hero .emo { font-size: 54px; line-height: 1; display: inline-block; }
+  .pop { animation: pop 0.45s cubic-bezier(0.3, 1.6, 0.5, 1); }
+  @keyframes pop { 0% { transform: scale(0.4) rotate(-14deg); } 100% { transform: none; } }
+  .hero .name { font: 600 1.6rem var(--f-display); text-transform: capitalize; line-height: 1.1; overflow-wrap: anywhere; }
+  .hero .conf { font: 500 0.8rem var(--f-mono); color: var(--muted); }
+  .age { position: relative; width: 84px; height: 84px; }
+  .age svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+  .age circle { fill: none; stroke-width: 7; }
+  .age .trk { stroke: var(--line); }
+  .age .arc { stroke: var(--brass); stroke-linecap: round; stroke-dasharray: 213.6; stroke-dashoffset: 213.6; transition: stroke-dashoffset 0.6s ease; }
+  .age .num { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; line-height: 1; }
+  .age .num b { font: 600 1.45rem var(--f-mono); font-variant-numeric: tabular-nums; }
+  .age .num span { font: 500 0.6rem var(--f-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); margin-top: 3px; }
+
+  .bars { display: grid; gap: 7px; }
+  .bar { display: grid; grid-template-columns: 22px 80px minmax(0, 1fr) 42px; align-items: center; gap: 8px; font-size: 0.85rem; color: var(--muted); }
+  .bar .nm { text-transform: capitalize; }
+  .bar.top { color: var(--paper); font-weight: 700; }
+  .bar .trk { height: 8px; border-radius: 99px; background: var(--ink-3); overflow: hidden; }
+  .bar .fill { height: 100%; width: 0; border-radius: 99px; transition: width 0.35s ease; }
+  .bar .pct { text-align: right; font: 500 0.78rem var(--f-mono); font-variant-numeric: tabular-nums; }
+  .timeline { width: 100%; height: 28px; display: block; border-radius: 8px; background: var(--ink-3); }
+  .mix { margin-top: 6px; font-size: 0.8rem; color: var(--muted); }
+
+  .challenge { border: 1px dashed rgba(224, 168, 74, 0.55); border-radius: var(--r); padding: 14px; display: grid; gap: 12px;
+    background: linear-gradient(160deg, rgba(224, 168, 74, 0.08), transparent 60%); }
+  .ch-head, .ch-score { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .ch-head .eyebrow { margin: 0; }
+  .ch-target { display: flex; align-items: center; gap: 14px; }
+  .ch-target .big { font-size: 58px; line-height: 1; }
+  .ch-name { font: 600 1.35rem var(--f-display); }
+  .ch-timer { height: 6px; border-radius: 99px; background: var(--ink-3); overflow: hidden; }
+  .ch-timer div { height: 100%; width: 100%; background: var(--brass); border-radius: 99px; }
+  .ch-score b { font: 600 1.05rem var(--f-mono); color: var(--paper); }
+
+  /* palm */
+  .steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; counter-reset: step; }
+  .steps li { counter-increment: step; display: grid; grid-template-columns: 28px 1fr; gap: 10px; align-items: center; padding: 10px; border-radius: 12px;
+    background: var(--ink-3); color: var(--muted); font-size: 0.9rem; transition: color 0.2s, background 0.2s; position: relative; overflow: hidden; }
+  .steps li::before { content: counter(step); width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+    font: 600 0.8rem var(--f-mono); border: 1px solid var(--line); }
+  .steps li.active { color: var(--paper); }
+  .steps li.active::before { border-color: var(--brass); color: var(--brass); }
+  .steps li.done::before { content: "✓"; background: var(--brass); color: var(--on-brass); border-color: var(--brass); }
+  .steps li .prog { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--brass); width: 0; transition: width 0.1s linear; }
+
+  .htype { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px; align-items: center; padding: 14px; border-radius: var(--r); background: var(--ink-3); }
+  .htype .el { font-size: 48px; line-height: 1; }
+  .htype h4 { margin: 0; font: 600 1.35rem var(--f-display); }
+  .htype p { margin: 4px 0 0; font-size: 0.9rem; }
+  .gauges { display: grid; gap: 12px; }
+  .gauge { display: grid; gap: 6px; font-size: 0.74rem; color: var(--muted); }
+  .gauge .ends { display: flex; justify-content: space-between; }
+  .gauge .scale { position: relative; height: 6px; border-radius: 99px; background: linear-gradient(90deg, var(--line), var(--ink-3), var(--line)); }
+  .gauge .marker { position: absolute; top: 50%; left: 50%; width: 16px; height: 16px; border-radius: 50%; background: var(--brass);
+    box-shadow: 0 0 0 4px var(--brass-soft); transform: translate(-50%, -50%); transition: left 0.9s cubic-bezier(0.3, 1.4, 0.5, 1); }
+  .traits { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 0.9rem; }
+  .line-row { display: grid; grid-template-columns: 6px minmax(0, 1fr); gap: 12px; padding: 10px 12px; border-radius: 12px; cursor: default; transition: background 0.2s; font-size: 0.9rem; }
+  .line-row:hover, .line-row:focus { background: var(--ink-3); outline: none; }
+  .line-row .sw { border-radius: 99px; }
+  .line-row b { display: block; }
+  .line-row.absent { opacity: 0.55; }
+  .reading-tools { display: flex; gap: 8px; flex-wrap: wrap; justify-content: space-between; align-items: center; }
+  .seg { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+  .seg [aria-pressed="true"] { background: var(--brass); color: var(--on-brass); border-color: transparent; }
+  .summary-card { padding: 14px 16px; border-radius: var(--r); background: linear-gradient(160deg, rgba(178, 140, 255, 0.14), transparent 70%), var(--ink-3); }
+  .summary { margin: 0; font: italic 500 1.05rem/1.6 var(--f-display); color: var(--muted); }
+  .summary span { transition: color 0.3s, background 0.3s; border-radius: 5px; padding: 1px 2px; }
+  .summary.playing span { color: rgba(236, 228, 212, 0.45); }
+  .summary span.speaking { color: var(--paper); background: var(--brass-soft) !important; box-shadow: none; }
+  .summary:not(.playing) { color: var(--paper); }
+  .speaking { background: var(--brass-soft) !important; box-shadow: inset 0 0 0 1px rgba(224, 168, 74, 0.55); border-radius: 12px; transition: background 0.3s; }
+  .mounts { display: grid; gap: 4px; }
+  .mount-row { display: grid; grid-template-columns: 30px minmax(0, 1fr) 104px; column-gap: 10px; row-gap: 2px; align-items: center;
+    padding: 9px 10px; border-radius: 12px; transition: background 0.2s; cursor: default; }
+  .mount-row:hover, .mount-row:focus { background: var(--ink-3); outline: none; }
+  .mount-row .glyph { font: 600 1.35rem var(--f-display); color: var(--brass); text-align: center; }
+  .mount-row .mn b { display: block; font-size: 0.9rem; }
+  .mount-row .mn small { color: var(--muted); font-size: 0.72rem; }
+  .mount-row .lv { display: grid; gap: 4px; }
+  .mount-row .lvl-name { font: 600 0.64rem var(--f-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); text-align: right; }
+  .lvl-bar { height: 6px; border-radius: 99px; background: var(--ink-3); overflow: hidden; }
+  .lvl-bar span { display: block; height: 100%; width: 0; background: var(--brass); border-radius: 99px; transition: width 0.9s cubic-bezier(0.3, 1.2, 0.5, 1); }
+  .mount-row p { grid-column: 2 / -1; margin: 2px 0 0; font-size: 0.86rem; }
+  .signs { display: grid; gap: 8px; }
+  .sign-row { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 10px; align-items: center; font-size: 0.88rem; }
+  .sign-row b { display: block; }
+  .sign-ic { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; color: var(--paper);
+    background: var(--ink-3); border: 1px solid var(--line); }
+  .worlds-bar { display: flex; height: 14px; border-radius: 99px; overflow: hidden; gap: 2px; }
+  .worlds-bar span { display: block; height: 100%; }
+  .worlds-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 8px 0 4px; font-size: 0.78rem; color: var(--muted); }
+  .worlds-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
+  .worlds-legend b { color: var(--paper); font-size: 0.74rem; }
+
+  .tarot { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .tslot { perspective: 900px; height: 196px; }
+  .tcard { position: relative; width: 100%; height: 100%; padding: 0; border: 0; background: none; cursor: pointer; color: inherit; font: inherit;
+    transform-style: preserve-3d; transition: transform 0.75s cubic-bezier(0.3, 1.3, 0.5, 1); }
+  .tcard:hover:not(.flipped) { transform: translateY(-4px) rotate(-1deg); }
+  .tcard.flipped { transform: rotateY(180deg); }
+  .tface { position: absolute; inset: 0; border-radius: 14px; backface-visibility: hidden; -webkit-backface-visibility: hidden;
+    display: grid; align-content: center; justify-items: center; gap: 8px; padding: 10px; text-align: center; }
+  .tface.front { border: 1px solid rgba(224, 168, 74, 0.55);
+    background: radial-gradient(circle at 50% 42%, rgba(224, 168, 74, 0.28), transparent 58%), repeating-linear-gradient(45deg, #1b272b 0 6px, #162124 6px 12px); }
+  .tface.front .sym { font-size: 36px; }
+  .tface.front .lbl { font: 600 0.95rem var(--f-display); }
+  .tface.front .tap { font: 500 0.62rem var(--f-mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+  .tface.back { transform: rotateY(180deg); background: var(--paper); color: var(--ink); font-size: 0.8rem; line-height: 1.35; }
+  .tface.back b { font: 600 0.95rem var(--f-display); }
+  .tarot-actions { display: flex; justify-content: flex-end; margin-top: 8px; }
+
+  /* draw */
+  .gestures { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .gcard { display: grid; justify-items: center; gap: 2px; padding: 10px 6px; border-radius: 12px; text-align: center;
+    background: var(--ink-3); border: 1px solid var(--line); transition: border-color 0.2s, background 0.2s, transform 0.2s; }
+  .gcard .gi { font-size: 24px; line-height: 1.2; }
+  .gcard b { font-size: 0.82rem; }
+  .gcard small { font-size: 0.72rem; color: var(--muted); }
+  .gcard.active { border-color: var(--brass); background: var(--brass-soft); transform: translateY(-2px); }
+  .tools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .tool { display: grid; justify-items: center; gap: 2px; padding: 8px 4px; border-radius: 10px; cursor: pointer;
+    background: var(--ink-3); border: 1px solid var(--line); color: var(--paper); font: 600 0.74rem var(--f-body); transition: background 0.2s, border-color 0.2s; }
+  .tool span:first-child { font-size: 19px; line-height: 1.2; }
+  .tool:hover { border-color: rgba(224, 168, 74, 0.55); }
+  .tool[aria-pressed="true"] { background: var(--brass); color: var(--on-brass); border-color: transparent; }
+  .swatches { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .sw-btn { width: 30px; height: 30px; border-radius: 50%; cursor: pointer; border: 2px solid transparent; box-shadow: inset 0 0 0 2px rgba(0, 0, 0, 0.25); transition: transform 0.15s; }
+  .sw-btn[aria-pressed="true"] { border-color: var(--paper); transform: scale(1.12); }
+  .custom-color { width: 32px; height: 32px; padding: 0; border: 0; background: none; cursor: pointer; }
+  .range { width: 100%; accent-color: var(--brass); }
+  .toggles-row { display: flex; gap: 16px; flex-wrap: wrap; font-size: 0.88rem; }
+  .toggles-row input { accent-color: var(--brass); margin: 0 6px 0 0; vertical-align: middle; }
+  .draw-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .lucky-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .lucky { background: var(--ink-3); border-radius: 12px; padding: 10px 8px; text-align: center; display: grid; gap: 4px; justify-items: center; font-size: 0.72rem; color: var(--muted); }
+  .lucky b { font: 600 1.25rem var(--f-mono); color: var(--paper); font-variant-numeric: tabular-nums; }
+  .lucky .swatch { width: 24px; height: 24px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.2); }
+  .lucky .val { color: var(--paper); font-weight: 600; font-size: 0.85rem; }
+  .oracle-box { display: grid; gap: 10px; padding: 14px; border-radius: var(--r); background: linear-gradient(160deg, rgba(178, 140, 255, 0.12), transparent 70%), var(--ink-3); }
+  .oracle { margin: 0; font: italic 500 1.12rem var(--f-display); min-height: 2.8em; }
+  .disclaimer { margin: 0; font-size: 0.76rem; color: var(--muted); text-align: center; }
+  .reveal > * { animation: rise 0.5s ease-out both; }
+  .reveal > *:nth-child(2) { animation-delay: 0.08s; }
+  .reveal > *:nth-child(3) { animation-delay: 0.16s; }
+  .reveal > *:nth-child(4) { animation-delay: 0.24s; }
+  .reveal > *:nth-child(5) { animation-delay: 0.32s; }
+  .reveal > *:nth-child(6) { animation-delay: 0.4s; }
+  .reveal > *:nth-child(7) { animation-delay: 0.48s; }
+  @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+  /* ---------- floating bits ---------- */
+  .fx { position: fixed; z-index: 50; pointer-events: none; font-size: 34px; line-height: 1; animation: fx-float var(--dur, 1.8s) ease-out forwards; }
+  @keyframes fx-float {
+    0%   { transform: translate(-50%, -50%) scale(0.4); opacity: 0; }
+    15%  { transform: translate(calc(-50% + var(--dx) * 0.2), calc(-50% + var(--dy) * 0.2)) scale(1.2) rotate(calc(var(--rot) * 0.3)); opacity: 1; }
+    100% { transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(1) rotate(var(--rot)); opacity: 0; }
+  }
+  .toasts { position: fixed; z-index: 70; left: 50%; transform: translateX(-50%); bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    width: min(92vw, 430px); display: grid; gap: 8px; pointer-events: none; }
+  .toast { display: flex; gap: 10px; align-items: flex-start; padding: 11px 14px; border-radius: 14px; background: var(--ink-3); border: 1px solid var(--line);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); font-size: 0.9rem; animation: rise 0.3s ease-out; transition: opacity 0.3s, transform 0.3s; }
+  .toast.out { opacity: 0; transform: translateY(6px); }
+  .help { position: fixed; z-index: 80; inset: 0; display: grid; place-items: center; background: rgba(5, 8, 9, 0.6); backdrop-filter: blur(4px);
+    padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+  .help-card { width: min(420px, 100%); background: var(--ink-2); border: 1px solid var(--line); border-radius: 20px; padding: 20px; display: grid; gap: 12px; }
+  .help-card h3 { margin: 0; font: 600 1.3rem var(--f-display); }
+  .keys { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; font-size: 0.9rem; align-items: center; }
+  .keys kbd { opacity: 0.9; font-size: 0.78rem; padding: 3px 8px; justify-self: start; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+    .fx { display: none; }
+  }
+  @media (max-width: 520px) {
+    .controls kbd, #helpBtn { display: none; }
+    .stage { min-height: 300px; }
+    .tslot { height: 210px; }
+    .tface.back { font-size: 0.74rem; }
+    .hero { grid-template-columns: auto minmax(0, 1fr); }
+    .hero .age { grid-column: 1 / -1; justify-self: center; }
+  }
+</style>
+
+<div class="shell">
+  <header class="top">
+    <div class="brand">
+      <div class="mark" aria-hidden="true">🔮</div>
+      <div>
+        <h1>Face Expression &amp; Age Detector</h1>
+        <p>Read a face's mood and age, or read a palm's fortune</p>
+      </div>
+    </div>
+    <div class="top-right">
+      <div class="modes" id="modes" data-mode="face" role="tablist" aria-label="Mode">
+        <span class="pill" aria-hidden="true"></span>
+        <button role="tab" id="modeFace" aria-selected="true">😀 Face</button>
+        <button role="tab" id="modePalm" aria-selected="false">✋ Palm</button>
+        <button role="tab" id="modeDraw" aria-selected="false">✍️ Draw</button>
+      </div>
+      <button class="icon-btn" id="fxBtn" aria-pressed="true" title="Effects (E)" aria-label="Effects">✨</button>
+      <button class="icon-btn" id="soundBtn" aria-pressed="true" title="Sound (M)" aria-label="Sound">🔊</button>
+      <button class="icon-btn" id="helpBtn" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">⌨️</button>
+      <span class="status-pill" role="status"><span class="dot loading" id="statusDot"></span><span id="statusText">Loading face models…</span></span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="left">
+      <div class="stage" id="stage">
+        <span class="tick tl"></span><span class="tick tr"></span><span class="tick bl"></span><span class="tick br"></span>
+        <div class="drop" id="drop">
+          <div class="orb" id="orb" aria-hidden="true">😀</div>
+          <h2 id="dropTitle">Show me a face</h2>
+          <p id="dropText">Start your camera for a live reading, or upload a photo. Every face gets its expression and approximate age.</p>
+          <div class="row">
+            <button class="btn primary" id="dropCam">📷 Start camera</button>
+            <button class="btn" id="dropUpload">🖼️ Upload photo</button>
+          </div>
+          <div class="hint">You can also drag a photo here or paste one with Ctrl+V. Nothing leaves your device.</div>
+        </div>
+        <div class="media" id="media" hidden>
+          <video id="video" autoplay muted playsinline hidden></video>
+          <img id="photo" hidden alt="Photo being analysed">
+          <div class="board" id="board" hidden>
+            <div class="board-hint" id="boardHint"><b>Your canvas</b>Start the camera and point your finger to write in the air, or draw here with your mouse or finger.</div>
+          </div>
+          <canvas id="ink" hidden></canvas>
+          <canvas id="overlay"></canvas>
+          <div class="scan"></div>
+        </div>
+        <div class="hud" id="hud" hidden>
+          <span class="badge" id="srcBadge">Photo</span>
+          <span class="badge" id="countBadge">0 faces</span>
+        </div>
+        <div class="callout" id="callout" hidden></div>
+        <div class="flash" id="flash"></div>
+        <button class="fs-btn" id="fsBtn" title="Full screen (V)" aria-label="Enter full screen">⛶</button>
+        <div class="fs-bar" id="fsBar" role="toolbar" aria-label="Full screen controls">
+          <button class="btn small" data-fsmode="face">😀 Face</button>
+          <button class="btn small" data-fsmode="palm">✋ Palm</button>
+          <button class="btn small" data-fsmode="draw">✍️ Draw</button>
+          <span class="sep"></span>
+          <button class="btn small" id="fsCam" title="Start or stop the camera (C)">📷</button>
+          <button class="btn small" id="fsSnap" title="Snapshot">📸</button>
+          <button class="btn small fs-draw" id="fsColor" title="Next ink colour"><span class="ink-dot" id="fsInkDot"></span></button>
+          <button class="btn small fs-draw" id="fsUndo" title="Undo">↶</button>
+          <button class="btn small fs-draw" id="fsClear" title="Clear drawing">🗑️</button>
+          <span class="sep"></span>
+          <button class="btn small primary" id="fsExit" title="Exit full screen (Esc)">✕ Exit</button>
+        </div>
+      </div>
+
+      <div class="controls">
+        <button class="btn primary" id="camBtn">📷 Start camera <kbd>C</kbd></button>
+        <button class="btn" id="uploadBtn">🖼️ Upload <kbd>U</kbd></button>
+        <button class="btn" id="snapBtn" disabled>📸 Snapshot <kbd>S</kbd></button>
+        <button class="btn" id="gameBtn">🎯 Expression challenge <kbd>G</kbd></button>
+        <button class="btn" id="fsBtn2">⛶ Full screen <kbd>V</kbd></button>
+        <button class="btn" id="clearBtn" disabled>✕ Clear</button>
+        <input type="file" id="fileInput" accept="image/*" hidden>
+      </div>
+
+      <div class="film-wrap" id="filmWrap" hidden>
+        <p class="eyebrow">Snapshots · click one to analyse it again</p>
+        <div class="film" id="film"></div>
+      </div>
+    </section>
+
+    <aside class="panel" id="panel">
+      <!-- FACE -->
+      <div id="facePanel" style="display: contents">
+        <div class="empty-panel" id="faceEmpty">
+          <p class="eyebrow">Face reading</p>
+          <h3>What this reads</h3>
+          <p>Point it at one or more faces and the readout fills in live.</p>
+          <ul class="features">
+            <li><span>😄</span><div><b>Seven expressions</b><small>Happy, sad, angry, surprised, fearful, disgusted and neutral, with confidence for each.</small></div></li>
+            <li><span>🎂</span><div><b>Approximate age</b><small>Averaged over time on camera so it stays steady.</small></div></li>
+            <li><span>📈</span><div><b>Mood timeline</b><small>See how your expression changed over the last 30 seconds.</small></div></li>
+            <li><span>🎯</span><div><b>Expression challenge</b><small>Match five faces against the clock and beat your best score.</small></div></li>
+          </ul>
+        </div>
+        <div id="faceLive" hidden style="display: contents">
+          <div class="chips" id="chips" hidden></div>
+          <div class="hero">
+            <span class="emo" id="heroEmo">😐</span>
+            <div style="min-width: 0">
+              <p class="eyebrow" style="margin-bottom: 2px">Expression</p>
+              <div class="name" id="heroName">Looking…</div>
+              <div class="conf" id="heroConf">waiting for a face</div>
+            </div>
+            <div class="age" title="Approximate age">
+              <svg viewBox="0 0 80 80" aria-hidden="true"><circle class="trk" cx="40" cy="40" r="34"></circle><circle class="arc" id="ageArc" cx="40" cy="40" r="34"></circle></svg>
+              <div class="num"><b id="ageNum">--</b><span>age</span></div>
+            </div>
+          </div>
+          <div>
+            <p class="eyebrow">All expressions</p>
+            <div class="bars" id="bars"></div>
+          </div>
+          <div id="timelineBox" hidden>
+            <p class="eyebrow">Mood timeline · last 30 s</p>
+            <canvas class="timeline" id="timeline"></canvas>
+            <div class="mix" id="mix"></div>
+          </div>
+        </div>
+        <div class="challenge" id="challengeBox" hidden>
+          <div class="ch-head"><p class="eyebrow">Expression challenge</p><span class="mono small" id="chRound">Round 1 / 5</span></div>
+          <div class="ch-target">
+            <span class="big" id="chEmoji">😄</span>
+            <div><div class="ch-name" id="chName">Happy</div><div class="muted small" id="chHint">Make this face and hold it</div></div>
+          </div>
+          <div class="ch-timer"><div id="chTimer"></div></div>
+          <div class="ch-score"><span class="muted small">Score <b id="chScore">0</b></span><span class="muted small">Best <b id="chBest">0</b></span></div>
+          <div style="display: flex; gap: 8px; justify-content: flex-end">
+            <button class="btn small" id="chAgain" hidden>↻ Play again</button>
+            <button class="btn small" id="chStop">End game</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- PALM -->
+      <div id="palmPanel" hidden style="display: contents">
+        <div id="palmIntro">
+          <p class="eyebrow">Palm reading</p>
+          <ol class="steps" id="steps">
+            <li id="step1">Show your open palm to the camera, or upload a palm photo<span class="prog"></span></li>
+            <li id="step2">Hold still while the ring fills<span class="prog" id="step2prog"></span></li>
+            <li id="step3">Reveal your hand type, lines and fortune<span class="prog"></span></li>
+          </ol>
+        </div>
+        <div id="palmResult" hidden style="display: contents">
+          <div class="reveal" id="palmReveal" style="display: grid; gap: 18px">
+            <div class="reading-tools">
+              <div class="seg" id="palmViewRow" hidden>
+                <button class="btn small" id="viewHand">🔍 Zoom to hand</button>
+                <button class="btn small" id="viewFull">🖼️ Whole photo</button>
+              </div>
+              <button class="btn small primary" id="tourBtn">🔊 Hear my summary</button>
+            </div>
+            <div class="summary-card">
+              <p class="eyebrow" style="margin-bottom: 6px">🔮 The reader's summary</p>
+              <p class="summary" id="summaryText"></p>
+            </div>
+            <div class="htype">
+              <span class="el" id="ptEmoji">🔥</span>
+              <div style="min-width: 0"><p class="eyebrow" style="margin-bottom: 2px">Hand type</p><h4 id="ptName">Fire hand</h4><p id="ptText"></p></div>
+            </div>
+            <div class="gauges">
+              <div class="gauge"><div class="ends"><span>Long palm</span><span>Square palm</span></div><div class="scale"><span class="marker" id="gShape"></span></div></div>
+              <div class="gauge"><div class="ends"><span>Short fingers</span><span>Long fingers</span></div><div class="scale"><span class="marker" id="gFingers"></span></div></div>
+            </div>
+            <div><p class="eyebrow">Fingers</p><ul class="traits" id="ptTraits"></ul></div>
+            <div>
+              <p class="eyebrow">Thumb · will and reason</p>
+              <div class="gauge"><div class="ends"><span>Reason (2nd joint)</span><span>Will (1st joint)</span></div><div class="scale"><span class="marker" id="gThumb"></span></div></div>
+              <p class="small" style="margin: 8px 0 0" id="ptThumbText"></p>
+            </div>
+            <div><p class="eyebrow">Palm lines · hover one to light it up</p><div id="ptLines"></div></div>
+            <div><p class="eyebrow">The seven mounts · hover one to find it</p><div class="mounts" id="ptMounts"></div></div>
+            <div><p class="eyebrow">Signs on your hand</p><div class="signs" id="ptSigns"></div></div>
+            <div><p class="eyebrow">The three worlds · the letter M</p><div id="ptWorlds"></div></div>
+            <div>
+              <p class="eyebrow">Your fortune · tap a card</p>
+              <div class="tarot" id="tarot"></div>
+              <div class="tarot-actions"><button class="btn small" id="flipAll">Flip all</button></div>
+            </div>
+            <div class="lucky-grid">
+              <div class="lucky">Lucky number<b id="luckyNum">--</b></div>
+              <div class="lucky">Lucky colour<span class="swatch" id="luckySwatch"></span><span class="val" id="luckyColor"></span></div>
+              <div class="lucky">Lucky day<span class="val" id="luckyDay" style="font-size: 1rem"></span></div>
+            </div>
+            <div class="oracle-box">
+              <p class="eyebrow" style="margin: 0">The oracle says</p>
+              <p class="oracle" id="oracle"></p>
+              <div><button class="btn small" id="askAgain">🔮 Ask again</button></div>
+            </div>
+            <p class="disclaimer">Readings follow Rosa Baughan's <i>The Handbook of Palmistry</i> (London, 1880s), without its gloomier predictions. For entertainment only: palm reading isn't scientific, so enjoy it just for fun!</p>
+          </div>
+        </div>
+      </div>
+      <!-- DRAW -->
+      <div id="drawPanel" hidden style="display: contents">
+        <div>
+          <p class="eyebrow">Hand gestures · with camera</p>
+          <div class="gestures">
+            <div class="gcard" id="gcDraw"><span class="gi">☝️</span><b>Point</b><small>Write &amp; draw</small></div>
+            <div class="gcard" id="gcErase"><span class="gi">🖐️</span><b>Open hand</b><small>Erase</small></div>
+            <div class="gcard" id="gcPeace"><span class="gi">✌️</span><b>Two fingers</b><small>Next colour</small></div>
+            <div class="gcard" id="gcResize"><span class="gi">🤏🤏</span><b>Pinch both</b><small>Resize &amp; move</small></div>
+          </div>
+          <p class="muted small" style="margin: 10px 0 0">No camera? Draw with your mouse or finger, and scroll (or pinch your trackpad) to resize.</p>
+        </div>
+        <div><p class="eyebrow">Tools &amp; shapes</p><div class="tools" id="tools"></div></div>
+        <div><p class="eyebrow">Colour</p><div class="swatches" id="swatches"></div></div>
+        <div>
+          <p class="eyebrow">Brush size · <span class="mono" id="brushVal">8 px</span></p>
+          <input class="range" type="range" id="brush" min="2" max="40" value="8" aria-label="Brush size">
+        </div>
+        <div class="toggles-row">
+          <label><input type="checkbox" id="neon" checked>✨ Neon glow</label>
+          <label><input type="checkbox" id="fillShapes">◼ Fill shapes</label>
+        </div>
+        <div class="draw-actions">
+          <button class="btn small" id="undoBtn">↶ Undo</button>
+          <button class="btn small" id="redoBtn">↷ Redo</button>
+          <button class="btn small" id="clearInk">🗑️ Clear</button>
+          <button class="btn small primary" id="saveInk">📸 Save drawing</button>
+        </div>
+      </div>
+    </aside>
+  </main>
+</div>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<canvas id="confettiCanvas"></canvas>
+<div class="help" id="help" hidden>
+  <div class="help-card" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
+    <h3 id="helpTitle">Keyboard shortcuts</h3>
+    <div class="keys">
+      <kbd>F</kbd><span>Face mode</span>
+      <kbd>P</kbd><span>Palm mode</span>
+      <kbd>D</kbd><span>Draw mode</span>
+      <kbd>Z</kbd><span>Undo drawing (also Ctrl+Z)</span>
+      <kbd>Y</kbd><span>Redo drawing</span>
+      <kbd>C</kbd><span>Start or stop the camera</span>
+      <kbd>U</kbd><span>Upload a photo</span>
+      <kbd>S</kbd><span>Take a snapshot</span>
+      <kbd>V</kbd><span>Full screen on or off</span>
+      <kbd>G</kbd><span>Expression challenge</span>
+      <kbd>E</kbd><span>Effects on or off</span>
+      <kbd>M</kbd><span>Sound on or off</span>
+      <kbd>Esc</kbd><span>Close this panel</span>
+    </div>
+    <button class="btn" id="helpClose" style="justify-self: end">Got it</button>
+  </div>
+</div>
+
+<script>
+// =====================================================================
+// Setup
+// =====================================================================
+const $ = id => document.getElementById(id);
+const EMO = {
+  happy:     { emoji: "😄", color: "#5fd39a" },
+  surprised: { emoji: "😲", color: "#f2c14e" },
+  neutral:   { emoji: "😐", color: "#a4b0ad" },
+  sad:       { emoji: "😢", color: "#5aa9ff" },
+  angry:     { emoji: "😠", color: "#ff6b6b" },
+  fearful:   { emoji: "😨", color: "#b28cff" },
+  disgusted: { emoji: "🤢", color: "#3cc8b4" },
+};
+const EMO_KEYS = Object.keys(EMO);
+const AGE_OFFSET = -2;                      // always subtracted from the age estimate
+const FACE_MODELS_LOCAL = "models";
+const FACE_MODELS_CDN = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/model";
+const MP_CDN = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21";
+const HAND_MODEL_CDN = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+
+const state = {
+  mode: "face", source: null, stream: null,
+  effects: store.get("effects", true), sound: store.get("sound", true),
+  faces: [], disp: [], selected: 0, hoverFace: -1, faceHist: [], timeline: [],
+  palm: null, palmLive: null, hoverLine: null,
+  challenge: null, ageShown: 0, ageTarget: null,
+};
+
+const els = {
+  stage: $("stage"), drop: $("drop"), media: $("media"), video: $("video"), photo: $("photo"), overlay: $("overlay"),
+  board: $("board"), boardHint: $("boardHint"), ink: $("ink"),
+  hud: $("hud"), srcBadge: $("srcBadge"), countBadge: $("countBadge"), callout: $("callout"), flash: $("flash"),
+  camBtn: $("camBtn"), uploadBtn: $("uploadBtn"), snapBtn: $("snapBtn"), gameBtn: $("gameBtn"), clearBtn: $("clearBtn"), fileInput: $("fileInput"),
+  film: $("film"), filmWrap: $("filmWrap"), statusDot: $("statusDot"), statusText: $("statusText"), toasts: $("toasts"),
+};
+const octx = els.overlay.getContext("2d");
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const clamp01 = v => Math.max(0, Math.min(1, v));
+
+function setStatus(text, kind = "loading") {
+  els.statusText.textContent = text;
+  els.statusDot.className = "dot " + kind;
+}
+function toast(msg, icon = "✨", ms = 3400) {
+  const el = document.createElement("div");
+  el.className = "toast";
+  const i = document.createElement("span"); i.textContent = icon;
+  const t = document.createElement("span"); t.textContent = msg;
+  el.append(i, t);
+  els.toasts.appendChild(el);
+  setTimeout(() => { el.classList.add("out"); setTimeout(() => el.remove(), 320); }, ms);
+}
+
+// =====================================================================
+// Sound (made in the browser, no audio files)
+// =====================================================================
+let audioCtx = null;
+function tone(freqs, { type = "sine", dur = 0.18, gap = 0.09, vol = 0.1, slide = null } = {}) {
+  if (!state.sound) return;
+  try { if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch { return; }
+  if (audioCtx.state === "suspended") audioCtx.resume();
+  const t0 = audioCtx.currentTime;
+  freqs.forEach((f, i) => {
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain(), s = t0 + i * gap;
+    o.type = type;
+    o.frequency.setValueAtTime(f, s);
+    if (slide) slide.forEach(([fr, at]) => o.frequency.linearRampToValueAtTime(fr, s + at));
+    g.gain.setValueAtTime(0.0001, s);
+    g.gain.exponentialRampToValueAtTime(vol, s + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, s + dur);
+    o.connect(g).connect(audioCtx.destination);
+    o.start(s); o.stop(s + dur + 0.05);
+  });
+}
+const SOUND = {
+  happy: () => tone([523, 659, 784, 1047], { type: "triangle", gap: 0.08 }),
+  sad: () => tone([440, 392, 330], { gap: 0.16, dur: 0.32 }),
+  surprised: () => tone([900], { dur: 0.6, vol: 0.07, slide: [[1750, 0.2], [1100, 0.55]] }),   // a whistle
+  angry: () => tone([110, 104], { type: "sawtooth", gap: 0.1, vol: 0.05, dur: 0.25 }),
+  fearful: () => tone([620, 587, 622, 587], { gap: 0.07, vol: 0.06 }),
+  disgusted: () => tone([200, 150], { type: "square", gap: 0.12, vol: 0.035, dur: 0.2 }),
+  magic: () => tone([784, 988, 1175, 1568, 1976], { gap: 0.07, vol: 0.06, dur: 0.4 }),
+  click: () => tone([660], { type: "triangle", vol: 0.04, dur: 0.06 }),
+  shutter: () => tone([1400, 700], { type: "square", gap: 0.04, vol: 0.03, dur: 0.05 }),
+  win: () => tone([523, 784, 1047], { type: "triangle", gap: 0.06 }),
+  lose: () => tone([330, 247], { type: "triangle", gap: 0.12, vol: 0.06 }),
+};
+
+// =====================================================================
+// Effects
+// =====================================================================
+const REACTIONS = {
+  happy:     { icons: ["👍", "😄", "🎉", "❤️"], confetti: true, dir: "up" },
+  sad:       { icons: ["😢", "💧", "💧", "🥺"], dir: "down" },
+  surprised: { icons: ["😗", "🎵", "🎶", "😲"], dir: "up" },
+  angry:     { icons: ["💢", "😤", "🔥"], dir: "up" },
+  fearful:   { icons: ["😱", "💦", "👻"], dir: "up" },
+  disgusted: { icons: ["🤢", "🤮", "🙅"], dir: "up" },
+};
+const lastReaction = {};
+const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+function spawnIcons(icons, x, y, dir = "up", count = 10) {
+  if (!state.effects || reducedMotion()) return;
+  for (let i = 0; i < count; i++) {
+    const el = document.createElement("span");
+    el.className = "fx";
+    el.textContent = icons[Math.floor(Math.random() * icons.length)];
+    const dist = 110 + Math.random() * 90;
+    el.style.left = x + (Math.random() - 0.5) * 60 + "px";
+    el.style.top = y + "px";
+    el.style.setProperty("--dx", (Math.random() - 0.5) * 220 + "px");
+    el.style.setProperty("--dy", (dir === "down" ? dist : -dist) + "px");
+    el.style.setProperty("--rot", (Math.random() - 0.5) * 60 + "deg");
+    el.style.setProperty("--dur", 1.4 + Math.random() * 0.8 + "s");
+    el.style.animationDelay = Math.random() * 0.3 + "s";
+    el.addEventListener("animationend", () => el.remove());
+    fxLayer().appendChild(el);
+  }
+}
+// in full screen only the stage is visible, so effects are added inside it
+function fxLayer() { return els.stage.classList.contains("is-fs") ? els.stage : document.body; }
+const fireConfetti = window.confetti ? confetti.create($("confettiCanvas"), { resize: true }) : null;
+function burstConfetti(x, y, count = 120) {
+  if (!state.effects || reducedMotion() || !fireConfetti) return;
+  fireConfetti({ particleCount: count, spread: 80, startVelocity: 40, origin: { x: x / innerWidth, y: y / innerHeight },
+             colors: ["#e0a84a", "#ff7a59", "#5fd39a", "#ece4d4", "#b28cff"] });
+}
+function screenPoint(x, y) {
+  const r = els.overlay.getBoundingClientRect();
+  return [r.left + x, r.top + y];
+}
+function reactToFaces(force) {
+  const now = performance.now();
+  state.faces.forEach((f, i) => {
+    const r = REACTIONS[f.top];
+    const d = state.disp[i];
+    if (!r || !d || f.score < 0.6) return;
+    if (!force && now - (lastReaction[f.top] || 0) < 3000) return;
+    lastReaction[f.top] = now;
+    const [x, y] = screenPoint(d.x + d.w / 2, r.dir === "down" ? d.y + d.h * 0.6 : d.y);
+    spawnIcons(r.icons, x, y, r.dir);
+    if (r.confetti) burstConfetti(x, y);
+    if (state.effects) SOUND[f.top]?.();
+  });
+}
+
+// =====================================================================
+// Model loading: bundled files first (published page), CDN otherwise (local file)
+// =====================================================================
+function base64ToBytes(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+async function fetchOk(url, as = "text") {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(url + " → " + r.status);
+  return as === "json" ? r.json() : r.text();
+}
+async function loadFaceNetLocal(net, name) {
+  const manifest = await fetchOk(`${FACE_MODELS_LOCAL}/${name}-weights_manifest.json`, "json");
+  const b64 = (await fetchOk(`${FACE_MODELS_LOCAL}/${name}.txt`)).trim();
+  net.loadFromWeightMap(faceapi.tf.io.decodeWeights(base64ToBytes(b64).buffer, manifest.flatMap(g => g.weights)));
+}
+async function loadFaceModels() {
+  const nets = [[faceapi.nets.tinyFaceDetector, "tiny_face_detector_model"],
+                [faceapi.nets.faceExpressionNet, "face_expression_model"],
+                [faceapi.nets.ageGenderNet, "age_gender_model"],
+                [faceapi.nets.faceLandmark68TinyNet, "face_landmark_68_tiny_model"]];   // aligns faces before reading age
+  try { await Promise.all(nets.map(([n, name]) => loadFaceNetLocal(n, name))); }
+  catch { await Promise.all(nets.map(([n]) => n.loadFromUri(FACE_MODELS_CDN))); }
+}
+let faceModelsReady = false;
+const faceReady = loadFaceModels().then(() => {
+  faceModelsReady = true;
+  setStatus("Ready", "ok");
+}).catch(err => {
+  console.error(err);
+  setStatus("Face models failed to load", "err");
+  toast("The face models didn't load. Check your internet connection and reload the page.", "⚠️", 6000);
+});
+const photoDetector = new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.5 });
+const liveDetector = new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 });
+
+let handPromise = null, handObj = null, handMode = "IMAGE", handSwitching = false;
+function getHand() {
+  if (!handPromise) {
+    setStatus("Loading palm reader…", "loading");
+    handPromise = createHand().then(h => {
+      handObj = h;
+      setStatus("Ready", "ok");
+      return h;
+    }).catch(err => {
+      handPromise = null;
+      setStatus("Palm reader failed to load", "err");
+      throw err;
+    });
+  }
+  return handPromise;
+}
+async function createHand() {
+  const { FilesetResolver, HandLandmarker } = await import(`${MP_CDN}/vision_bundle.mjs`);
+  const options = { runningMode: "IMAGE", numHands: 2 };   // two hands for the resize gesture
+  try {
+    const b64 = (await fetchOk("mp/hand_landmarker.txt")).trim();
+    const fileset = { wasmLoaderPath: new URL("mp/vision_wasm_internal.js", location.href).href,
+                      wasmBinaryPath: new URL("mp/vision_wasm_internal.wasm", location.href).href };
+    return await HandLandmarker.createFromOptions(fileset, { ...options, baseOptions: { modelAssetBuffer: base64ToBytes(b64) } });
+  } catch {
+    const fileset = await FilesetResolver.forVisionTasks(`${MP_CDN}/wasm`);
+    return HandLandmarker.createFromOptions(fileset, { ...options, baseOptions: { modelAssetPath: HAND_MODEL_CDN } });
+  }
+}
+async function setHandMode(h, mode) {
+  if (handMode !== mode) { await h.setOptions({ runningMode: mode }); handMode = mode; }
+}
+
+// =====================================================================
+// Sources: camera, photo, drag & drop, paste
+// =====================================================================
+function currentMedia() {
+  return state.source === "camera" ? els.video : state.source === "photo" ? els.photo : els.board;
+}
+function naturalSize() {
+  if (state.source === "camera") return [els.video.videoWidth, els.video.videoHeight];
+  if (state.source === "photo") return [els.photo.naturalWidth, els.photo.naturalHeight];
+  return [1280, 720];
+}
+function showMedia(kind) {
+  const board = !kind && state.mode === "draw";      // blank canvas to draw on
+  els.drop.hidden = !!kind || board;
+  els.media.hidden = !kind && !board;
+  els.media.classList.toggle("board-mode", board);
+  els.media.classList.toggle("draw-mode", state.mode === "draw");
+  els.board.hidden = !board;
+  els.ink.hidden = state.mode !== "draw";
+  els.hud.hidden = !kind && !board;
+  els.video.hidden = kind !== "camera";
+  els.photo.hidden = kind !== "photo";
+  els.snapBtn.disabled = !kind && !board;
+  els.clearBtn.disabled = !kind;
+  els.srcBadge.textContent = kind === "camera" ? "Live" : kind === "photo" ? "Photo" : "Canvas";
+  els.srcBadge.classList.toggle("live", kind === "camera");
+  els.camBtn.innerHTML = state.stream ? "■ Stop camera <kbd>C</kbd>" : "📷 Start camera <kbd>C</kbd>";
+  if (!kind) setCallout(null);
+  syncFsUI();
+}
+function resetResults() {
+  state.faces = []; state.disp = []; state.faceHist = []; state.selected = 0; state.hoverFace = -1;
+  state.palm = null; state.palmLive = null; state.timeline = []; state.ageTarget = null;
+  renderFacePanel(); renderPalmPanel();
+}
+function setScanning(on) { els.media.classList.toggle("scanning", on); }
+let calloutHTML = null;
+function setCallout(html) {
+  if (html === calloutHTML) return;
+  calloutHTML = html;
+  els.callout.hidden = !html;
+  if (html) els.callout.innerHTML = html;
+}
+
+function cameraErrorText(err) {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return "This page can't use a camera here. Upload, drop or paste a photo instead.";
+  if (err && err.name === "NotAllowedError") return "Camera access is blocked here. Allow it in your browser, or upload a photo instead.";
+  if (err && err.name === "NotFoundError") return "No camera was found. Upload, drop or paste a photo instead.";
+  return "The camera couldn't start. Upload, drop or paste a photo instead.";
+}
+async function startCamera() {
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" }, audio: false });
+  } catch (err) {
+    toast(cameraErrorText(err), "📷", 5200);
+    return;
+  }
+  state.stream = stream;
+  els.video.srcObject = stream;
+  await new Promise(r => (els.video.readyState >= 2 ? r() : (els.video.onloadeddata = r)));
+  els.video.play().catch(() => {});
+  state.source = "camera";
+  resetResults();
+  showMedia("camera");
+  SOUND.click();
+  if (state.mode !== "face") getHand().catch(() => toast("Hand tracking didn't load. Check your connection.", "⚠️"));
+}
+function stopCamera(keepSource) {
+  if (state.stream) state.stream.getTracks().forEach(t => t.stop());
+  state.stream = null;
+  els.video.srcObject = null;
+  endChallenge(true);
+  endLiveDrawing();
+  if (!keepSource) {
+    state.source = null;
+    resetResults();
+    showMedia(null);
+  } else {
+    els.camBtn.innerHTML = "📷 Start camera <kbd>C</kbd>";
+  }
+}
+function toggleCamera() { state.stream ? stopCamera() : startCamera(); }
+
+async function loadPhoto(src) {
+  if (state.stream) stopCamera(true);
+  els.photo.src = src;
+  try { await els.photo.decode(); } catch {
+    toast("That file couldn't be opened as an image. Try a JPG or PNG.", "⚠️");
+    return;
+  }
+  state.source = "photo";
+  resetResults();
+  showMedia("photo");
+  analyzePhoto();
+}
+function loadFile(file) {
+  if (!file || !file.type.startsWith("image/")) { toast("That isn't an image. Try a JPG or PNG.", "⚠️"); return; }
+  loadPhoto(URL.createObjectURL(file));
+}
+function analyzePhoto() {
+  if (state.mode === "face") return analyzeFacesOnPhoto();
+  if (state.mode === "palm") return readPalmOnPhoto();
+  setStatus("Draw on your photo", "ok");             // draw mode: the photo becomes the background
+}
+
+els.fileInput.addEventListener("change", e => { loadFile(e.target.files[0]); els.fileInput.value = ""; });
+["dragenter", "dragover"].forEach(ev => document.addEventListener(ev, e => {
+  if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) { e.preventDefault(); els.stage.classList.add("dragging"); }
+}));
+document.addEventListener("dragleave", e => { if (!e.relatedTarget) els.stage.classList.remove("dragging"); });
+document.addEventListener("drop", e => {
+  e.preventDefault();
+  els.stage.classList.remove("dragging");
+  const f = [...(e.dataTransfer?.files || [])].find(f => f.type.startsWith("image/"));
+  if (f) loadFile(f);
+});
+document.addEventListener("paste", e => {
+  const f = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith("image/"));
+  if (f) { loadFile(f); toast("Pasted image", "📋", 1800); }
+});
+
+// =====================================================================
+// Face analysis
+// =====================================================================
+// ---------- steadier age ----------
+// weighted quantiles of [{ age, w }]
+function weightedQuantiles(samples, qs) {
+  const s = samples.slice().sort((a, b) => a.age - b.age);
+  const total = s.reduce((t, x) => t + x.w, 0);
+  return qs.map(q => {
+    let acc = 0;
+    for (const x of s) { acc += x.w; if (acc >= q * total) return x.age; }
+    return s[s.length - 1].age;
+  });
+}
+// median plus a range (middle half of the readings, at least ±3 years), with the −2 offset applied
+function ageSummary(samples) {
+  const [med, lo, hi] = weightedQuantiles(samples, [0.5, 0.25, 0.75]);
+  const a = med + AGE_OFFSET;
+  return {
+    age: Math.max(1, Math.round(a)),
+    lo: Math.max(1, Math.round(Math.min(lo + AGE_OFFSET, a - 3))),
+    hi: Math.round(Math.max(hi + AGE_OFFSET, a + 3)),
+  };
+}
+// photos: read the age 6 times (3 tight zoom levels × normal/mirrored) and keep the middle.
+// Wider crops take in hair and background and were tested to pull ages too low.
+async function multiCropAges(img, d) {
+  const box = (d.alignedRect || d.detection).box;
+  const side0 = Math.max(box.width, box.height), cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+  const crops = [];
+  for (const zoom of [0.9, 1.0, 1.1]) {
+    for (const flip of [false, true]) {
+      const side = side0 * zoom, c = document.createElement("canvas");
+      c.width = c.height = 128;
+      const x = c.getContext("2d");
+      if (flip) { x.translate(128, 0); x.scale(-1, 1); }
+      x.drawImage(img, cx - side / 2, cy - side / 2, side, side, 0, 0, 128, 128);
+      crops.push(c);
+    }
+  }
+  try {
+    const preds = await faceapi.nets.ageGenderNet.predictAgeAndGender(crops);
+    return (Array.isArray(preds) ? preds : [preds]).map(p => p.age).concat(d.age);
+  } catch (err) {
+    console.error(err);
+    return [d.age];
+  }
+}
+function sortFaces(dets) {
+  // number faces left-to-right as they appear on screen (the camera view is mirrored)
+  const dir = state.source === "camera" ? -1 : 1;
+  return dets.sort((a, b) => dir * (a.detection.box.x - b.detection.box.x));
+}
+// camera: follow each face by position so its age history survives faces coming and going
+function historyFor(d, now, used) {
+  const b = d.detection.box, cx = b.x + b.width / 2, cy = b.y + b.height / 2;
+  let best = null, bestDist = Infinity;
+  state.faceHist.forEach(h => {
+    if (used.has(h)) return;
+    const dist = Math.hypot(h.cx - cx, h.cy - cy);
+    if (dist < bestDist) { bestDist = dist; best = h; }
+  });
+  if (!best || bestDist > Math.max(b.width, 80)) { best = { samples: [], ex: null }; state.faceHist.push(best); }
+  used.add(best);
+  best.cx = cx; best.cy = cy; best.seen = now;
+  return best;
+}
+function toFaces(dets, smooth, photoAges) {
+  sortFaces(dets);
+  const now = performance.now(), used = new Set();
+  const faces = dets.map((d, i) => {
+    let ex = Object.fromEntries(EMO_KEYS.map(k => [k, d.expressions[k] || 0]));
+    const b = d.detection.box;
+    let ageInfo, settled = true;
+    if (smooth) {
+      const h = historyFor(d, now, used);
+      const size = Math.min(b.width, b.height), conf = d.detection.score;
+      // skip tiny or uncertain faces; calm expressions count more than big smiles or frowns
+      if (size >= 60 && conf >= 0.55) {
+        const w = conf * (0.6 + 0.4 * (d.expressions.neutral || 0)) * Math.min(1, Math.max(0.4, size / 150));
+        h.samples.push({ age: d.age, w });
+        if (h.samples.length > 40) h.samples.shift();
+      }
+      ageInfo = ageSummary(h.samples.length ? h.samples : [{ age: d.age, w: 1 }]);
+      settled = h.samples.length >= 8;
+      if (h.ex) ex = Object.fromEntries(EMO_KEYS.map(k => [k, h.ex[k] * 0.55 + ex[k] * 0.45]));
+      h.ex = ex;
+    } else {
+      ageInfo = ageSummary((photoAges && photoAges[i] ? photoAges[i] : [d.age]).map(age => ({ age, w: 1 })));
+    }
+    const [top, score] = Object.entries(ex).sort((a, b) => b[1] - a[1])[0];
+    return { box: { x: b.x, y: b.y, w: b.width, h: b.height }, ex, top, score,
+             age: ageInfo.age, ageLo: ageInfo.lo, ageHi: ageInfo.hi, ageSettled: settled };
+  });
+  if (smooth) state.faceHist = state.faceHist.filter(h => now - h.seen < 2000);
+  return faces;
+}
+
+async function analyzeFacesOnPhoto() {
+  await faceReady;
+  try { await els.photo.decode(); } catch {}         // the photo may have just been swapped back from a palm crop
+  if (!faceModelsReady) return;
+  setScanning(true);
+  renderFacePanel(true);
+  setStatus("Scanning faces…", "loading");
+  const [dets] = await Promise.all([
+    faceapi.detectAllFaces(els.photo, photoDetector).withFaceLandmarks(true).withFaceExpressions().withAgeAndGender(),
+    sleep(700),                                   // let the scan sweep play
+  ]);
+  sortFaces(dets);
+  const photoAges = [];
+  for (const d of dets) photoAges.push(await multiCropAges(els.photo, d));
+  setScanning(false);
+  if (state.source !== "photo" || state.mode !== "face") return;
+  state.faceHist = [];
+  state.faces = toFaces(dets, false, photoAges);
+  state.disp = [];
+  state.selected = 0;
+  renderFacePanel(true);
+  setStatus(state.faces.length ? `${state.faces.length} face${state.faces.length > 1 ? "s" : ""} found` : "No face found", state.faces.length ? "ok" : "err");
+  if (!state.faces.length) { toast("No face found. Try a brighter photo with the face looking at the camera.", "🙈"); return; }
+  requestAnimationFrame(() => reactToFaces(true));
+}
+
+let faceBusy = false, lastFaceAt = 0, fpsCount = 0, fpsAt = 0, fps = 0;
+function liveFaceTick(ts) {
+  if (!faceModelsReady || faceBusy || ts - lastFaceAt < 100 || els.video.readyState < 2) return;
+  faceBusy = true;
+  lastFaceAt = ts;
+  faceapi.detectAllFaces(els.video, liveDetector).withFaceLandmarks(true).withFaceExpressions().withAgeAndGender()
+    .then(dets => {
+      if (state.source !== "camera" || state.mode !== "face") return;
+      const prevCount = state.faces.length;
+      state.faces = toFaces(dets, true);
+      if (state.selected >= state.faces.length) state.selected = 0;
+      if (state.disp.length !== state.faces.length) state.disp.length = state.faces.length;
+      fpsCount++;
+      const sel = state.faces[state.selected];
+      if (sel) {
+        state.timeline.push({ t: performance.now(), emo: sel.top });
+        const cutoff = performance.now() - 30000;
+        while (state.timeline.length && state.timeline[0].t < cutoff) state.timeline.shift();
+      }
+      renderFacePanel(prevCount !== state.faces.length);
+      reactToFaces(false);
+      checkChallenge();
+    })
+    .catch(console.error)
+    .finally(() => { faceBusy = false; });
+}
+
+// ---------- face panel ----------
+const barsEl = $("bars");
+const barRows = {};
+EMO_KEYS.forEach(k => {
+  const row = document.createElement("div");
+  row.className = "bar";
+  row.innerHTML = `<span>${EMO[k].emoji}</span><span class="nm">${k}</span><div class="trk"><div class="fill" style="background:${EMO[k].color}"></div></div><span class="pct">0%</span>`;
+  barsEl.appendChild(row);
+  barRows[k] = { row, fill: row.querySelector(".fill"), pct: row.querySelector(".pct") };
+});
+let lastHeroEmo = null;
+
+function renderFacePanel(structural) {
+  const hasSource = !!state.source && state.mode === "face";
+  $("faceEmpty").hidden = hasSource;
+  $("faceLive").hidden = !hasSource;
+  $("timelineBox").hidden = !(hasSource && state.source === "camera");
+  els.countBadge.textContent = state.mode === "face"
+    ? `${state.faces.length} face${state.faces.length === 1 ? "" : "s"}` + (state.source === "camera" ? ` · ${fps} fps` : "")
+    : state.mode === "palm" ? "Palm" : drawBadge();
+  if (!hasSource) return;
+
+  const chips = $("chips");
+  if (structural) {
+    chips.hidden = state.faces.length < 2;
+    chips.innerHTML = "";
+    state.faces.forEach((f, i) => {
+      const c = document.createElement("button");
+      c.className = "chip";
+      c.textContent = `Face ${i + 1}`;
+      c.addEventListener("click", () => selectFace(i));
+      chips.appendChild(c);
+    });
+  }
+  [...chips.children].forEach((c, i) => {
+    c.setAttribute("aria-pressed", i === state.selected);
+    const f = state.faces[i];
+    if (f) c.textContent = `${EMO[f.top].emoji} Face ${i + 1}`;
+  });
+
+  const f = state.faces[state.selected];
+  const heroEmo = $("heroEmo");
+  if (!f) {
+    heroEmo.textContent = "🔍";
+    const scanning = els.media.classList.contains("scanning") || (state.source === "photo" && !faceModelsReady);
+    $("heroName").style.color = "";
+    $("heroName").textContent = state.source === "camera" ? "Looking…" : scanning ? "Scanning…" : "No face";
+    $("heroConf").textContent = state.source === "camera" ? "move into the frame" : scanning ? "reading the photo" : "try another photo";
+    state.ageTarget = null;
+    $("ageNum").textContent = "--";
+    $("ageArc").style.strokeDashoffset = 213.6;
+    EMO_KEYS.forEach(k => { barRows[k].fill.style.width = "0%"; barRows[k].pct.textContent = "0%"; barRows[k].row.classList.remove("top"); });
+    lastHeroEmo = null;
+    return;
+  }
+  if (lastHeroEmo !== f.top) {
+    heroEmo.textContent = EMO[f.top].emoji;
+    heroEmo.classList.remove("pop"); void heroEmo.offsetWidth; heroEmo.classList.add("pop");
+    lastHeroEmo = f.top;
+  }
+  $("heroName").textContent = f.top;
+  $("heroName").style.color = EMO[f.top].color;
+  $("heroConf").textContent = `${Math.round(f.score * 100)}% confident · ` + (f.ageSettled ? `age ${f.ageLo}–${f.ageHi}` : "age steadying…");
+  state.ageTarget = f.age;
+  $("ageArc").style.strokeDashoffset = 213.6 * (1 - Math.min(f.age, 90) / 90);
+  EMO_KEYS.forEach(k => {
+    const v = f.ex[k];
+    barRows[k].fill.style.width = (v * 100).toFixed(1) + "%";
+    barRows[k].pct.textContent = Math.round(v * 100) + "%";
+    barRows[k].row.classList.toggle("top", k === f.top);
+  });
+}
+function selectFace(i) {
+  if (i === state.selected || !state.faces[i]) return;
+  state.selected = i;
+  state.timeline = [];
+  SOUND.click();
+  renderFacePanel(false);
+}
+
+function drawTimeline() {
+  const c = $("timeline");
+  if ($("timelineBox").hidden) return;
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  const w = c.clientWidth, h = c.clientHeight;
+  if (c.width !== w * dpr) { c.width = w * dpr; c.height = h * dpr; }
+  const ctx = c.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const now = performance.now(), span = 30000, tl = state.timeline;
+  for (let i = 0; i < tl.length; i++) {
+    const x0 = w * (1 - (now - tl[i].t) / span);
+    const x1 = i + 1 < tl.length ? w * (1 - (now - tl[i + 1].t) / span) : w;
+    ctx.fillStyle = EMO[tl[i].emo].color;
+    ctx.fillRect(x0, 4, Math.max(1, x1 - x0 + 0.5), h - 8);
+  }
+}
+function updateMix() {
+  const tl = state.timeline;
+  if (!tl.length) { $("mix").textContent = "Your mood will appear here as it changes."; return; }
+  const counts = {};
+  tl.forEach(s => (counts[s.emo] = (counts[s.emo] || 0) + 1));
+  $("mix").textContent = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 3)
+    .map(([k, n]) => `${EMO[k].emoji} ${k} ${Math.round((n / tl.length) * 100)}%`).join("   ·   ");
+}
+setInterval(updateMix, 1000);
+
+// =====================================================================
+// Expression challenge
+// =====================================================================
+const GAME_TARGETS = ["happy", "surprised", "sad", "angry", "neutral"];
+const ROUND_MS = 10000;
+$("chBest").textContent = store.get("bestScore", 0);
+
+function startChallenge() {
+  if (state.mode !== "face") setMode("face");
+  if (state.source !== "camera") {
+    toast("Start the camera first, then press 🎯 to play.", "🎯");
+    return;
+  }
+  state.challenge = { round: 0, rounds: 5, score: 0, target: null, roundStart: 0, holdStart: 0, pauseUntil: 0, over: false };
+  $("challengeBox").hidden = false;
+  $("chAgain").hidden = true;
+  $("chStop").hidden = false;
+  $("chScore").textContent = "0";
+  nextRound();
+}
+function nextRound() {
+  const c = state.challenge;
+  if (!c) return;
+  c.round++;
+  if (c.round > c.rounds) return finishChallenge();
+  let t;
+  do { t = GAME_TARGETS[Math.floor(Math.random() * GAME_TARGETS.length)]; } while (t === c.target);
+  c.target = t;
+  c.roundStart = performance.now();
+  c.holdStart = 0;
+  c.pauseUntil = 0;
+  $("chRound").textContent = `Round ${c.round} / ${c.rounds}`;
+  $("chEmoji").textContent = EMO[t].emoji;
+  $("chName").textContent = t[0].toUpperCase() + t.slice(1);
+  $("chHint").textContent = "Make this face and hold it";
+  setCallout(`<span class="big">${EMO[t].emoji}</span><span>Make a <b>${t}</b> face!</span>`);
+  SOUND.click();
+}
+function checkChallenge() {
+  const c = state.challenge;
+  if (!c || c.over || c.pauseUntil) return;
+  const f = state.faces[state.selected] || state.faces[0];
+  const now = performance.now();
+  if (f && f.ex[c.target] >= 0.55) {
+    if (!c.holdStart) c.holdStart = now;
+    else if (now - c.holdStart > 350) {
+      const pts = Math.max(100, Math.round(1000 - (now - c.roundStart) / 10));
+      c.score += pts;
+      $("chScore").textContent = c.score;
+      $("chHint").textContent = `Nailed it! +${pts}`;
+      setCallout(`<span class="big">✅</span><span>+${pts} points</span>`);
+      SOUND.win();
+      const d = state.disp[state.selected];
+      if (d) { const [x, y] = screenPoint(d.x + d.w / 2, d.y); burstConfetti(x, y, 70); }
+      c.pauseUntil = now + 900;
+    }
+  } else c.holdStart = 0;
+}
+function challengeTick(now) {
+  const c = state.challenge;
+  if (!c || c.over) return;
+  if (c.pauseUntil) {
+    if (now >= c.pauseUntil) nextRound();
+    return;
+  }
+  const left = 1 - (now - c.roundStart) / ROUND_MS;
+  $("chTimer").style.width = Math.max(0, left * 100) + "%";
+  if (left <= 0) {
+    $("chHint").textContent = "Time's up!";
+    setCallout(`<span class="big">⏰</span><span>Time's up!</span>`);
+    SOUND.lose();
+    c.pauseUntil = now + 900;
+  }
+}
+function finishChallenge() {
+  const c = state.challenge;
+  c.over = true;
+  const best = store.get("bestScore", 0);
+  const isBest = c.score > best;
+  if (isBest) store.set("bestScore", c.score);
+  $("chBest").textContent = Math.max(best, c.score);
+  $("chRound").textContent = "Game over";
+  $("chEmoji").textContent = isBest ? "🏆" : "🎬";
+  $("chName").textContent = `${c.score} points`;
+  $("chHint").textContent = isBest ? "New best score!" : `Best is ${best}. Have another go!`;
+  $("chTimer").style.width = "0%";
+  $("chAgain").hidden = false;
+  $("chStop").hidden = true;
+  setCallout(null);
+  if (isBest) { const r = els.stage.getBoundingClientRect(); burstConfetti(r.left + r.width / 2, r.top + r.height / 2, 200); }
+  SOUND.magic();
+}
+function endChallenge(silent) {
+  if (!state.challenge) return;
+  state.challenge = null;
+  $("challengeBox").hidden = true;
+  setCallout(null);
+  if (!silent) SOUND.click();
+}
+$("chStop").addEventListener("click", () => endChallenge());
+$("chAgain").addEventListener("click", startChallenge);
+
+// =====================================================================
+// Palm reading
+// =====================================================================
+const HAND_TYPES = {
+  earth: { name: "Earth hand", emoji: "🌍", text: "Practical, grounded and dependable. You'd rather build something real than just talk about it, and people trust you to follow through." },
+  air:   { name: "Air hand", emoji: "🌬️", text: "Curious and quick-witted. You love ideas, conversation and working out how things tick, and you get restless when life gets repetitive." },
+  fire:  { name: "Fire hand", emoji: "🔥", text: "Energetic, bold and spontaneous. You act on instinct, inspire the people around you, and are happiest chasing something new." },
+  water: { name: "Water hand", emoji: "🌊", text: "Intuitive, creative and deeply feeling. You notice what others miss and have a rich imagination, though you need quiet time to recharge." },
+};
+// ---------------------------------------------------------------------
+// The reading system follows Rosa Baughan's "The Handbook of Palmistry" (1880s):
+// the seven mounts, six lines, the signs of chapter 8, the thumb and fingers,
+// and the three worlds of the letter M.
+// Predictions of death, illness or crime in the book are left out on purpose.
+// ---------------------------------------------------------------------
+const LINE_META = {
+  life:   { name: "Line of Life", short: "Life", icon: "🌱", color: "#5fd39a" },
+  head:   { name: "Line of Head", short: "Head", icon: "🧠", color: "#6cb8ff" },
+  heart:  { name: "Line of Heart", short: "Heart", icon: "❤️", color: "#ff7eb3" },
+  fate:   { name: "Saturnian Line (Fate)", short: "Fate", icon: "♄", color: "#e0a84a" },
+  sun:    { name: "Line of the Sun (Apollo)", short: "Sun", icon: "☉", color: "#ffd166" },
+  health: { name: "Line of Health", short: "Health", icon: "☿", color: "#3cc8b4" },
+};
+// each variant: [text, flag] — the "genius" flag also strengthens the Mount of the Moon
+const LINE_TEXT = {
+  life: [
+    ["Long, well formed and sweeping all round the thumb: strong vitality and steady health.", ""],
+    ["Rising high on the Mount of Jupiter: a life of successful ambition, honours and recognition.", ""],
+    ["Throwing branches upward toward the Plain of Mars: riches and honours won after long effort.", ""],
+    ["Forked near the wrist: a complete change in your way of life later on.", ""],
+    ["Doubled by a sister line: an excess of health and vitality.", "doubleLife"],
+  ],
+  head: [
+    ["Long and clear: sound judgement and a masterly intellect.", ""],
+    ["Long, drooping toward the Mount of the Moon: a rich imagination that sees life like an artist.", "genius"],
+    ["Rising toward the Mount of Mercury at its end: a mind that thrives in business.", ""],
+    ["Rising toward the Mount of Apollo at its end: talent for art and writing.", ""],
+    ["Branching at both ends and curving toward the Moon: the book's own sign of genius.", "genius"],
+  ],
+  heart: [
+    ["Clear and well coloured, rising in the Mount of Jupiter: a good heart capable of strong affection.", ""],
+    ["Forked at its start, one branch climbing to Jupiter: great happiness of a glorious kind.", "heartBranch"],
+    ["Circling the base of Jupiter (Solomon's Ring): a natural gift for the mysterious and hidden.", ""],
+    ["Stretching right across the palm: passionate, devoted affection.", ""],
+    ["Rich with small branches: warmth, tenderness and generous devotion.", "heartBranch"],
+  ],
+  fate: [
+    ["Running straight from the wrist to the finger of Saturn: a life of great happiness.", "fateStraight"],
+    ["Starting on the Mount of the Moon: happiness that comes through a strong affection.", ""],
+    ["Twisting at first, then running clear to Saturn: an unsettled youth followed by good fortune.", ""],
+    ["Bending toward the Mount of Apollo: success in art, celebrity and riches.", ""],
+    ["Bending toward the Mount of Mercury: success in commerce, science or public speaking.", ""],
+  ],
+  sun: [
+    ["Straight and well defined to the Mount of Apollo: success in art and a lasting eye for beauty.", "sunDirect"],
+    ["Dividing into several lines on Apollo: many artistic interests, the true patron of the arts.", ""],
+    ["Crossed by small bars but carrying on: obstacles in your path that you will overcome.", "sunDirect"],
+  ],
+  health: [
+    ["Clear and unbroken: good health, a powerful memory and success in business.", "healthGood"],
+    ["Joined by its sister line, the Milky Way: a long life of uninterrupted happiness.", "healthGood"],
+  ],
+};
+const LINE_ABSENT = {
+  fate: "Only faintly marked: a calm life without dramatic turns of fortune.",
+  sun: "Not shown on your hand. Many hands lack it, and your talents lie in other directions.",
+  health: "Not shown on your hand. It isn't found in every palm.",
+};
+const MOUNTS = {
+  jupiter: { name: "Jupiter", glyph: "♃", where: "below the index finger",
+    good: "Noble ambition, love of nature, kindliness and generosity.",
+    high: "Strong pride and a natural wish to lead. Keep it from turning bossy!",
+    low: "A modest, unassuming nature that doesn't chase the spotlight." },
+  saturn: { name: "Saturn", glyph: "♄", where: "below the middle finger",
+    good: "Prudence, wisdom and a measure of success.",
+    high: "A serious, thoughtful soul who treasures solitude.",
+    low: "A light-hearted life free from heavy burdens." },
+  apollo: { name: "Apollo (Sun)", glyph: "☉", where: "below the ring finger",
+    good: "Love of art and literature, grace, and a chance at riches and fame.",
+    high: "A love of sparkle and show. You enjoy being noticed!",
+    low: "A practical, down-to-earth outlook." },
+  mercury: { name: "Mercury", glyph: "☿", where: "below the little finger",
+    good: "Quick intelligence, love of work, and eloquence.",
+    high: "A silver tongue. Use your powers of persuasion wisely!",
+    low: "You prefer doing to talking." },
+  mars: { name: "Mars", glyph: "♂", where: "on the outer edge of the palm",
+    good: "Courage, ardour and resolution.",
+    high: "A fiery spirit, quick to stand up for yourself.",
+    low: "A peaceful nature that avoids conflict." },
+  moon: { name: "Moon", glyph: "☾", where: "low on the outer palm",
+    good: "A dreamy, sentimental imagination and a love of solitude.",
+    high: "A vivid, fantastical imagination.",
+    low: "A realist rather than a dreamer." },
+  venus: { name: "Venus", glyph: "♀", where: "at the root of the thumb",
+    good: "Love of beauty and melody, the wish to please, and tender warmth.",
+    high: "A great love of life's pleasures.",
+    low: "Reserved affections that run deep." },
+};
+// favourable signs only (chapter 8)
+const SIGN_LIBRARY = [
+  { sign: "star", mount: "jupiter", title: "Star on the Mount of Jupiter", text: "Honours, and great, unexpected glory." },
+  { sign: "square", mount: "mars", title: "Square on the Mount of Mars", text: "Power and energy in courage and resolution." },
+  { sign: "square", mount: "mercury", title: "Square on the Mount of Mercury", text: "Power and energy of mind." },
+  { sign: "circle", mount: "apollo", title: "Circle on the Mount of Apollo", text: "Success in everything Apollo gives: art, grace and fame." },
+  { sign: "triangle", mount: "jupiter", title: "Triangle on the Mount of Jupiter", text: "Distinction in diplomacy." },
+  { sign: "triangle", mount: "apollo", title: "Triangle on the Mount of Apollo", text: "Success in art or literature." },
+  { sign: "triangle", mount: "mercury", title: "Triangle on the Mount of Mercury", text: "Great aptitude for science or a learned profession." },
+  { sign: "triangle", mount: "moon", title: "Triangle on the Mount of the Moon", text: "A mystical, intuitive turn of mind." },
+  { sign: "triangle", mount: "venus", title: "Triangle on the Mount of Venus", text: "Prudence in love." },
+  { sign: "cross", mount: "jupiter", title: "Cross on the Mount of Jupiter", text: "A love marriage, and therefore a happy one." },
+  { sign: "branch", mount: "plain", title: "Upward branches from your lines", text: "Lines going upward strengthen every good quality of the line they leave." },
+];
+const SIGN_NAMES = { star: "Star", square: "Square", circle: "Circle", triangle: "Triangle", cross: "Cross", branch: "Branch" };
+const WORLDS = {
+  material: { name: "Material world", color: "#ff7eb3", where: "enclosed by the Line of Life, around Venus",
+    text: "Your energy flows into love, the senses and the joys of life." },
+  natural: { name: "Natural world", color: "#6cb8ff", where: "crossed by the Line of Head, through Mars",
+    text: "You live by reason and effort, steering a course between love and logic." },
+  divine: { name: "Divine world", color: "#e0a84a", where: "enclosed by the Line of Heart, under the fingers",
+    text: "Ideals guide you: art, science, faith and a sense of destiny." },
+};
+const FORTUNES = {
+  love:   { icon: "💘", title: "Love", list: ["Someone from your past will reappear with good news.", "A small act of kindness will spark something special.",
+           "Your warmth will draw a new friend into your circle this month.", "A heartfelt talk will bring you closer to someone you care about.", "Romance favours the brave: say what you feel."] },
+  career: { icon: "💼", title: "Career", list: ["A new opportunity will arrive from an unexpected direction.", "Your hard work will soon be noticed by the right person.",
+           "A skill you're learning now will open a big door later.", "Trust your idea. It's better than you think.", "Teamwork will bring you a win you couldn't get alone."] },
+  money:  { icon: "💰", title: "Money", list: ["Patience with money now pays off later.", "An unexpected small gain is on its way.",
+           "A smart choice this season sets you up well for the next.", "Save a little, enjoy a little: balance brings luck."] },
+};
+const ORACLE = ["Today is a good day to start something new.", "Your luck turns when you step outside your comfort zone.",
+  "A journey, big or small, will bring a happy surprise.", "What you've been waiting for is closer than it seems.",
+  "Keep smiling: good things are drawn to your energy.", "A door you thought was closed is about to open.",
+  "Say yes to the next invitation. It matters more than you think.", "Your kindness this week comes back to you twice."];
+const LUCKY_COLORS = [["Gold", "#e0a84a"], ["Emerald", "#2fbf71"], ["Sky blue", "#5aa9ff"], ["Ruby", "#e0245e"],
+  ["Violet", "#9b6bff"], ["Silver", "#c0c7cc"], ["Sunset", "#ff7a59"], ["Rose", "#ff8fb1"]];
+const LUCKY_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const HAND_CONNECTIONS = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],
+  [9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+
+function angleDeg(a1, a2, b1, b2) {
+  const v1 = { x: a2.x - a1.x, y: a2.y - a1.y }, v2 = { x: b2.x - b1.x, y: b2.y - b1.y };
+  const cos = (v1.x * v2.x + v1.y * v2.y) / (Math.hypot(v1.x, v1.y) * Math.hypot(v2.x, v2.y));
+  return Math.acos(Math.max(-1, Math.min(1, cos))) * 180 / Math.PI;
+}
+function measureHand(lm, w, h) {
+  const P = lm.map(p => ({ x: p.x * w, y: p.y * h }));
+  const d = (a, b) => Math.hypot(P[a].x - P[b].x, P[a].y - P[b].y);
+  const finger = (a, b, c, e) => d(a, b) + d(b, c) + d(c, e);
+  const palmLength = d(0, 9), ring = finger(13, 14, 15, 16);
+  return {
+    widthRatio: d(5, 17) / palmLength,
+    fingerRatio: finger(9, 10, 11, 12) / palmLength,
+    indexRing: finger(5, 6, 7, 8) / ring,
+    pinkyRing: finger(17, 18, 19, 20) / ring,
+    thumbAngle: angleDeg(P[2], P[4], P[5], P[8]),
+    thumbWill: d(3, 4) / d(2, 3),                          // first joint (will) vs second (reason)
+    thumbLength: (d(2, 3) + d(3, 4)) / palmLength,
+  };
+}
+function seededRandom(m) {                      // same palm → same reading
+  let s = 0;
+  for (const ch of Object.values(m).map(v => v.toFixed(2)).join("|")) s = (Math.imul(31, s) + ch.charCodeAt(0)) | 0;
+  return () => {
+    s = (s + 0x6D2B79F5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+function buildReading(m) {
+  const rnd = seededRandom(m);
+  const pick = arr => arr[Math.floor(rnd() * arr.length)];
+  const square = m.widthRatio >= 0.78, longFingers = m.fingerRatio >= 1.15;
+  const reading = {
+    type: HAND_TYPES[square ? (longFingers ? "air" : "earth") : (longFingers ? "water" : "fire")],
+    shapePos: clamp01((m.widthRatio - 0.6) / 0.36),
+    fingerPos: clamp01((m.fingerRatio - 0.9) / 0.5),
+    traits: [
+      m.indexRing > 1.02 ? ["☝️", "Index finger longer than ring finger", "Jupiter's sign: natural confidence, ambition and a knack for leading."]
+        : m.indexRing < 0.97 ? ["💍", "Ring finger longer than index finger", "Apollo's sign: a creative risk-taker with charm and flair."]
+        : ["⚖️", "Index and ring fingers almost equal", "A balanced personality, as happy leading as supporting."],
+      m.pinkyRing >= 0.8 ? ["🗣️", "Long little finger", "Mercury's sign: persuasive, witty and a great communicator."]
+        : ["🤝", "Shorter little finger", "You let your actions speak louder than your words."],
+      m.fingerRatio < 1.05 ? ["✋", "Fingers short beside the palm", "You enjoy life's comforts, and a good Line of Head keeps that in balance."]
+        : m.fingerRatio > 1.3 ? ["🎨", "Long, slender fingers", "Artistic feeling and romance, with a little love of idleness!"]
+        : ["📐", "Well-proportioned fingers", "Reason, order and a calm, broad view of things."],
+      m.thumbAngle >= 45 ? ["👍", "Wide-set thumb", "Open-minded, generous and up for adventure."]
+        : ["🤏", "Close-set thumb", "Careful and private. You think before you leap."],
+    ],
+    thumb: {
+      pos: clamp01((m.thumbWill - 0.7) / 0.6),
+      text: (m.thumbLength > 0.78 ? "A long thumb: real force of character. "
+            : m.thumbLength < 0.6 ? "A short thumb: easy-going and imaginative, as many poets' thumbs are. "
+            : "A thumb of good length: character without stubbornness. ")
+          + (m.thumbWill > 1.15 ? "Its first joint (will) outweighs the second (reason): determined, sometimes stubborn."
+            : m.thumbWill < 0.85 ? "Its second joint (reason) is the longer: you think things through before you act."
+            : "Will and reason are in balance."),
+      kind: m.thumbWill > 1.15 ? "will" : m.thumbWill < 0.85 ? "reason" : "balance",
+    },
+    ...bookReading(m, rnd, pick),
+    fortunes: Object.fromEntries(Object.keys(FORTUNES).map(k => [k, pick(FORTUNES[k].list)])),
+    number: 1 + Math.floor(rnd() * 99),
+    color: pick(LUCKY_COLORS),
+    day: pick(LUCKY_DAYS),
+    oracle: pick(ORACLE),
+  };
+  reading.summary = composeSummary(reading, rnd);
+  return reading;
+}
+
+// lines, mounts, signs and the three worlds
+function bookReading(m, rnd, pick) {
+  const flags = {}, lineTraits = {};
+  const present = { life: true, head: true, heart: true, fate: rnd() < 0.85, sun: rnd() < 0.6, health: rnd() < 0.6 };
+  const lines = {};
+  Object.keys(LINE_META).forEach(k => {
+    if (!present[k]) { lines[k] = null; return; }
+    const idx = Math.floor(rnd() * LINE_TEXT[k].length);
+    const [text, flag] = LINE_TEXT[k][idx];
+    lines[k] = text;
+    lineTraits[k] = LINE_TRAITS[k][idx];
+    if (flag) flags[flag] = true;
+  });
+
+  const lvl = v => clamp01(v);
+  const score = {
+    jupiter: lvl(clamp01((m.indexRing - 0.92) / 0.16) * 0.7 + rnd() * 0.3),
+    saturn:  lvl(clamp01((m.fingerRatio - 1.0) / 0.4) * 0.6 + rnd() * 0.4),
+    apollo:  lvl(clamp01((1.08 - m.indexRing) / 0.16) * 0.7 + rnd() * 0.3),
+    mercury: lvl(clamp01((m.pinkyRing - 0.7) / 0.2) * 0.7 + rnd() * 0.3),
+    mars:    lvl(clamp01((m.widthRatio - 0.65) / 0.25) * 0.5 + rnd() * 0.5),
+    moon:    lvl((flags.genius ? 0.35 : 0) + rnd() * 0.6),
+    venus:   lvl(clamp01((m.thumbAngle - 25) / 40) * 0.6 + rnd() * 0.4),
+  };
+  const mounts = Object.keys(MOUNTS).map(k => {
+    const v = score[k], level = v < 0.3 ? "Faint" : v < 0.72 ? "Well formed" : "Prominent";
+    const mt = MOUNTS[k];
+    return { key: k, value: v, level, text: level === "Faint" ? mt.low : level === "Prominent" ? mt.good + " " + mt.high : mt.good };
+  });
+
+  // 1–3 favourable signs, no mount used twice
+  const pool = SIGN_LIBRARY.slice(), signs = [], used = new Set();
+  const want = 1 + Math.floor(rnd() * 3);
+  while (signs.length < want && pool.length) {
+    const s = pool.splice(Math.floor(rnd() * pool.length), 1)[0];
+    if (used.has(s.mount)) continue;
+    used.add(s.mount);
+    signs.push(s);
+  }
+  if (signs.some(s => s.sign === "cross" && s.mount === "jupiter")) {
+    flags.crossJupiter = true;
+    if (rnd() < 0.5) {               // the book only blesses a Venus cross alongside a Jupiter cross
+      signs.push({ sign: "cross", mount: "venus", title: "Cross on the Mount of Venus", text: "With the cross on Jupiter: one love, hallowed by marriage." });
+      flags.crossVenus = true;
+    }
+  }
+
+  // the letter M: life line (material), head line (natural), heart line (divine)
+  const wm = 0.6 + score.venus, wn = 0.6 + (score.mars + (flags.genius ? 0.8 : 0.5)) / 2,
+        wd = 0.6 + (score.jupiter + score.saturn + score.apollo + score.mercury) / 4;
+  const total = wm + wn + wd;
+  const worlds = { material: wm / total, natural: wn / total, divine: wd / total };
+  return { present, lines, lineTraits, mounts, signs, worlds };
+}
+
+// =====================================================================
+// The narrator's summary: the scan's findings rewritten as a short
+// character portrait (not the panel text read back).
+// =====================================================================
+const LINE_TRAITS = {   // same order as LINE_TEXT
+  life:   ["plenty of energy and staying power", "ambition that earns real recognition", "success that grows out of hard work", "a big, exciting change later in life", "remarkable vitality"],
+  head:   ["a sharp, sensible mind", "a vivid imagination", "a natural head for business", "an artistic way of thinking", "a genuine spark of genius"],
+  heart:  ["deep loyalty", "deep happiness in love", "a feel for the mysterious", "passionate devotion to the people you love", "generous tenderness"],
+  fate:   ["a happy, steady path", "happiness that comes through love", "good fortune after a bumpy start", "success in the arts", "success in business or science"],
+  sun:    ["creative success", "a love of many kinds of art", "talent that rises above every obstacle"],
+  health: ["a sharp memory and a good head for business", "lasting contentment"],
+};
+const TYPE_TRAIT = { "Earth hand": "practical and dependable", "Air hand": "curious and quick-thinking",
+                     "Fire hand": "bold and full of energy", "Water hand": "intuitive and imaginative" };
+const MOUNT_TRAIT = { jupiter: "a natural leader with big ambitions", saturn: "thoughtful and wise beyond your years",
+  apollo: "creative, with a real eye for beauty", mercury: "a clever, persuasive communicator", mars: "brave and determined",
+  moon: "a dreamer with a rich inner world", venus: "warm-hearted and affectionate" };
+const MOUNT_SHORT = { jupiter: "a natural leader", saturn: "wise beyond your years", apollo: "creative at heart", mercury: "a clever talker",
+  mars: "brave and determined", moon: "a born dreamer", venus: "warm and loving" };
+const MOUNT_TOUCH = { jupiter: "a dash of ambition", saturn: "a thoughtful streak", apollo: "an artist's eye", mercury: "a quick wit",
+  mars: "a fighting spirit", moon: "a dreamy side", venus: "a soft, loving heart" };
+const SIGN_BRIEF = { "star:jupiter": "unexpected honours", "square:mars": "real staying power", "square:mercury": "a powerful mind",
+  "circle:apollo": "success in creative work", "triangle:jupiter": "a gift for diplomacy", "triangle:apollo": "talent in art or writing",
+  "triangle:mercury": "a flair for science", "triangle:moon": "strong intuition", "triangle:venus": "wisdom in love",
+  "cross:jupiter": "a happy love match", "cross:venus": "one lasting love", "branch:plain": "good qualities that keep on growing" };
+const THUMB_PHRASE = { will: "Once you make up your mind, there's no stopping you", reason: "You like to think things through before you act",
+                       balance: "You balance determination with good sense" };
+const WORLD_PHRASE = { material: "you live fully through your senses and the people you love",
+                       natural: "you steer your life by reason and hard work", divine: "you're guided by ideals, art and dreams" };
+
+// returns [{ text, line?, mount? }] — one entry per spoken sentence
+function composeSummary(r, rnd) {
+  const pick = arr => arr[Math.floor(rnd() * arr.length)];
+  // kept to 3–4 short sentences
+  const S = [];
+  const mountName = k => MOUNTS[k].name.replace(" (Sun)", "");
+  const [top] = r.mounts.slice().sort((a, b) => b.value - a.value);
+  S.push({ mount: top.key, text: `You're ${TYPE_TRAIT[r.type.name]}, and your strong Mount of ${mountName(top.key)} makes you ${MOUNT_SHORT[top.key]}.` });
+
+  S.push({ line: "head", text: `Your head line shows ${r.lineTraits.head}; your heart, ${r.lineTraits.heart}.` });
+
+  const sign = r.signs[0];
+  const signSentence = sign && {
+    mount: sign.mount === "plain" ? null : sign.mount,
+    text: sign.mount === "plain" ? `Upward branches hint at ${SIGN_BRIEF["branch:plain"]}.`
+      : `${withArticle(SIGN_NAMES[sign.sign].toLowerCase()).replace(/^./, c => c.toUpperCase())} on ${mountName(sign.mount)} hints at ${SIGN_BRIEF[`${sign.sign}:${sign.mount}`] || "good things ahead"}.`,
+  };
+  if (r.lineTraits.fate) S.push({ line: "fate", text: `Your fate line promises ${r.lineTraits.fate}.` });
+  else if (signSentence) S.push(signSentence);
+  else if (r.lineTraits.sun) S.push({ line: "sun", text: `Your Sun line promises ${r.lineTraits.sun}.` });
+
+  if (r.lineTraits.fate && signSentence) S.push(signSentence);
+  else S.push({ text: pick(["A hand full of promise.", "The road ahead looks bright.", "Trust your gifts."]) });
+  return S;
+}
+
+const lerpPt = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+function palmLines(P, present) {
+  const lerp = lerpPt, mid = (a, b) => lerp(a, b, 0.5);
+  const lifeS = lerp(P[5], P[1], 0.45), lifeE = lerp(P[0], P[1], 0.2), lm = mid(lifeS, lifeE);
+  const wrist = lerp(P[0], P[9], 0.06);
+  const all = [
+    { key: "life", s: lifeS, c: { x: lm.x + (lm.x - P[2].x) * 0.5, y: lm.y + (lm.y - P[2].y) * 0.5 }, e: lifeE },
+    { key: "head", s: lerp(P[5], P[1], 0.4), c: lerp(P[9], P[0], 0.5), e: lerp(P[17], P[0], 0.55) },
+    { key: "heart", s: lerp(P[17], P[0], 0.2), c: lerp(mid(P[13], P[9]), P[0], 0.32), e: lerp(mid(P[5], P[9]), P[0], 0.12) },
+    { key: "fate", s: wrist, c: lerp(lerp(P[0], P[9], 0.5), P[13], 0.08), e: lerp(P[9], P[0], 0.1) },
+    { key: "sun", s: lerp(lerp(P[0], P[17], 0.55), P[9], 0.12), c: lerp(lerp(P[0], P[13], 0.5), P[17], 0.12), e: lerp(P[13], P[0], 0.1) },
+    { key: "health", s: lerp(P[0], P[1], 0.3), c: lerp(lerp(P[0], P[17], 0.5), P[9], 0.15), e: lerp(P[17], P[0], 0.18) },
+  ];
+  return present ? all.filter(l => present[l.key]) : all;
+}
+function mountPoints(P) {
+  const L = lerpPt, palmC = L(P[9], P[0], 0.5);
+  return {
+    jupiter: L(P[5], P[0], 0.13), saturn: L(P[9], P[0], 0.12), apollo: L(P[13], P[0], 0.12), mercury: L(P[17], P[0], 0.13),
+    mars: L(L(P[17], P[0], 0.42), palmC, 0.15), moon: L(L(P[17], P[0], 0.72), palmC, 0.2),
+    venus: L(L(P[1], P[0], 0.35), palmC, 0.3), plain: L(palmC, P[0], 0.1),
+  };
+}
+// the signs of chapter 8, drawn on canvas …
+function drawSignGlyph(ctx, type, x, y, s, color) {
+  ctx.save();
+  ctx.strokeStyle = color; ctx.lineWidth = 2.2; ctx.lineCap = "round"; ctx.lineJoin = "round";
+  ctx.shadowColor = color; ctx.shadowBlur = 10;
+  ctx.beginPath();
+  signPath(ctx, type, x, y, s);
+  ctx.stroke();
+  ctx.restore();
+}
+function signPath(p, type, x, y, s) {
+  switch (type) {
+    case "star": for (let i = 0; i < 4; i++) { const a = (i * Math.PI) / 4; p.moveTo(x - Math.cos(a) * s, y - Math.sin(a) * s); p.lineTo(x + Math.cos(a) * s, y + Math.sin(a) * s); } break;
+    case "square": p.rect(x - s * 0.75, y - s * 0.75, s * 1.5, s * 1.5); break;
+    case "circle": p.moveTo(x + s * 0.8, y); p.arc(x, y, s * 0.8, 0, Math.PI * 2); break;
+    case "triangle": p.moveTo(x, y - s); p.lineTo(x + s * 0.95, y + s * 0.7); p.lineTo(x - s * 0.95, y + s * 0.7); p.closePath(); break;
+    case "cross": p.moveTo(x - s, y); p.lineTo(x + s, y); p.moveTo(x, y - s); p.lineTo(x, y + s); break;
+    case "branch":
+      p.moveTo(x - s, y + s); p.lineTo(x + s, y - s);
+      [0.25, 0.5, 0.75].forEach(t => { const bx = x - s + 2 * s * t, by = y + s - 2 * s * t; p.moveTo(bx, by); p.lineTo(bx + s * 0.55, by - s * 0.05); });
+      break;
+  }
+}
+// … and as small SVG icons for the panel
+function signSVG(type) {
+  const parts = [];
+  const pen = { moveTo: (x, y) => parts.push(`M${x.toFixed(1)} ${y.toFixed(1)}`), lineTo: (x, y) => parts.push(`L${x.toFixed(1)} ${y.toFixed(1)}`),
+    rect: (x, y, w, h) => parts.push(`M${x} ${y}h${w}v${h}h${-w}Z`), arc: (x, y, r) => parts.push(`M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`),
+    closePath: () => parts.push("Z") };
+  signPath(pen, type, 12, 12, 8);
+  return `<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="${parts.join(" ")}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+}
+// the Life line ruler of chapter 3: the first decade is longest, the last ones compressed
+const LIFE_AGES = [[10, 0.14], [20, 0.24], [30, 0.34], [40, 0.44], [50, 0.54], [60, 0.64], [70, 0.73], [80, 0.81], [90, 0.88], [100, 0.94]];
+function curvePoint(l, t) {
+  const u = 1 - t;
+  return { x: u * u * l.s.x + 2 * u * t * l.c.x + t * t * l.e.x, y: u * u * l.s.y + 2 * u * t * l.c.y + t * t * l.e.y };
+}
+
+async function readPalmOnPhoto() {
+  setStep(1, "done"); setStep(2, "done"); setStep(3, "active");
+  setScanning(true);
+  let hand;
+  try { hand = await getHand(); } catch (err) {
+    console.error(err);
+    setScanning(false);
+    toast("The palm reader didn't load. Check your internet connection and try again.", "⚠️", 5000);
+    return;
+  }
+  await setHandMode(hand, "IMAGE");
+  let res = hand.detect(els.photo);
+  if (!res.landmarks || !res.landmarks.length) res = detectHandInTiles(hand, els.photo) || res;   // small hands
+  await sleep(800);
+  setScanning(false);
+  if (state.source !== "photo" || state.mode !== "palm") return;
+  if (!res.landmarks || !res.landmarks.length) {
+    state.palm = null;
+    renderPalmPanel();
+    setStatus("No hand found", "err");
+    toast("No hand found. Show an open palm with fingers apart, in good light.", "✋", 4500);
+    return;
+  }
+  const fullLm = res.landmarks[0];
+  const m = measureHand(fullLm, els.photo.naturalWidth, els.photo.naturalHeight);
+  const views = await makeHandViews(fullLm);
+  state.palm = { lm: fullLm, m, t0: performance.now(), reading: buildReading(m), views, view: "full" };
+  if (views.hand) await setPalmView("hand", true);
+  const lm = state.palm.lm;
+  renderPalmPanel();
+  setStatus("Palm read", "ok");
+  SOUND.magic();
+  // the narrator speaks its summary once the lines have finished drawing (skipped when sound is off)
+  const thisReading = state.palm;
+  setTimeout(() => { if (state.palm === thisReading && state.sound && !tourOn) startTour(); }, 2400);
+  requestAnimationFrame(() => {
+    const r = els.overlay.getBoundingClientRect();
+    const [x, y] = [r.left + lm[9].x * r.width, r.top + lm[9].y * r.height];
+    spawnIcons(["✨", "🔮", "🌙", "⭐", "💫"], x, y, "up", 16);
+  });
+}
+
+// ---------- small hands: search overlapping, zoomed-in tiles of the photo ----------
+function detectHandInTiles(hand, img) {
+  const W = img.naturalWidth, H = img.naturalHeight;
+  const tile = document.createElement("canvas"), tx = tile.getContext("2d");
+  for (const frac of [0.6, 0.4]) {                     // 2×2 tiles, then 3×3 smaller ones
+    const tw = W * frac, th = H * frac, steps = frac === 0.6 ? 2 : 3;
+    tile.width = Math.round(tw); tile.height = Math.round(th);
+    for (let iy = 0; iy < steps; iy++) {
+      for (let ix = 0; ix < steps; ix++) {
+        const x0 = (W - tw) * (ix / (steps - 1)), y0 = (H - th) * (iy / (steps - 1));
+        tx.drawImage(img, x0, y0, tw, th, 0, 0, tile.width, tile.height);
+        const r = hand.detect(tile);
+        if (r.landmarks && r.landmarks.length) {
+          return { landmarks: r.landmarks.map(lm => lm.map(p => ({ x: (x0 + p.x * tw) / W, y: (y0 + p.y * th) / H, z: p.z }))) };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+// ---------- zoom to hand: crop the photo around the detected hand ----------
+async function makeHandViews(lm) {
+  const W = els.photo.naturalWidth, H = els.photo.naturalHeight;
+  const full = { src: els.photo.src, lm };
+  const xs = lm.map(p => p.x * W), ys = lm.map(p => p.y * H);
+  let x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const pad = 0.28 * Math.max(x1 - x0, y1 - y0);
+  x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(W, x1 + pad); y1 = Math.min(H, y1 + pad);
+  const cw = x1 - x0, ch = y1 - y0;
+  if (cw * ch > W * H * 0.55 || cw < 40 || ch < 40) return { full };          // hand already fills the photo
+  const up = Math.min(4, Math.max(1, 900 / Math.max(cw, ch)));     // enlarge small crops so they fill the stage
+  const c = document.createElement("canvas");
+  c.width = Math.round(cw * up); c.height = Math.round(ch * up);
+  const cx = c.getContext("2d");
+  cx.imageSmoothingQuality = "high";
+  cx.drawImage(els.photo, x0, y0, cw, ch, 0, 0, c.width, c.height);
+  const hand = {
+    src: c.toDataURL("image/jpeg", 0.92),
+    lm: lm.map(p => ({ x: (p.x * W - x0) / cw, y: (p.y * H - y0) / ch, z: p.z })),
+  };
+  return { full, hand };
+}
+async function setPalmView(view, silent) {
+  const pr = state.palm;
+  if (!pr || !pr.views[view] || (pr.view === view && !silent)) return;
+  els.photo.src = pr.views[view].src;
+  try { await els.photo.decode(); } catch {}
+  pr.view = view;
+  pr.lm = pr.views[view].lm;
+  syncPalmViewButtons();
+  if (!silent) SOUND.click();
+}
+function syncPalmViewButtons() {
+  const pr = state.palm, row = $("palmViewRow");
+  row.hidden = !(pr && pr.views && pr.views.hand);
+  if (row.hidden) return;
+  $("viewHand").setAttribute("aria-pressed", pr.view === "hand");
+  $("viewFull").setAttribute("aria-pressed", pr.view === "full");
+}
+// restore the uncropped photo when leaving the palm reading
+function restoreFullPhoto() {
+  const pr = state.palm;
+  if (pr && pr.views && pr.view !== "full") els.photo.src = pr.views.full.src;
+}
+
+// live palm tracking: auto-reads once an open palm is held still
+const HOLD_MS = 1500;
+let palmSteadyMs = 0, palmLastCenter = null, palmLastTs = 0;
+function isOpenPalm(lm) {
+  const d = (a, b) => Math.hypot(lm[a].x - lm[b].x, lm[a].y - lm[b].y);
+  return [[8, 6], [12, 10], [16, 14], [20, 18]].every(([tip, pip]) => d(0, tip) > d(0, pip) * 1.1);
+}
+function livePalmTick(now) {
+  if (!handObj) { getHand().catch(() => {}); setCallout("🔮 Loading the palm reader…"); return; }
+  if (handMode !== "VIDEO") {
+    if (!handSwitching) { handSwitching = true; setHandMode(handObj, "VIDEO").finally(() => (handSwitching = false)); }
+    return;
+  }
+  if (els.video.readyState < 2) return;
+  const dt = Math.min(250, now - (palmLastTs || now));
+  palmLastTs = now;
+  const res = handObj.detectForVideo(els.video, now);
+  const lm = res.landmarks && res.landmarks[0];
+  if (!lm) {
+    palmSteadyMs = 0; palmLastCenter = null; state.palmLive = null;
+    setStep(1, "active"); setStep(2, ""); setStep(3, "");
+    setCallout("✋ Show your open palm to the camera");
+    return;
+  }
+  const open = isOpenPalm(lm);
+  const c = { x: lm[9].x, y: lm[9].y };
+  const moved = palmLastCenter ? Math.hypot(c.x - palmLastCenter.x, c.y - palmLastCenter.y) : 0;
+  palmLastCenter = c;
+  const still = (moved / Math.max(dt, 1)) * 16 < 0.02;
+  palmSteadyMs = open && still ? palmSteadyMs + dt : Math.max(0, palmSteadyMs - dt * 2);
+  const progress = Math.min(1, palmSteadyMs / HOLD_MS);
+  state.palmLive = { lm, open, progress };
+  setStep(1, "done"); setStep(2, "active", progress); setStep(3, "");
+  setCallout(open ? `🔮 Hold still… <span class="mono">${Math.round(progress * 100)}%</span>` : "🖐️ Open your hand wide, fingers apart");
+  if (progress >= 1) {
+    const shot = captureFrame(false);
+    addSnapshot(shot.raw, shot.raw);
+    palmSteadyMs = 0;
+    state.palmLive = null;
+    setCallout(null);
+    loadPhoto(shot.raw);
+  }
+}
+
+// ---------- palm panel ----------
+function setStep(n, cls, progress) {
+  const li = $("step" + n);
+  li.classList.toggle("active", cls === "active");
+  li.classList.toggle("done", cls === "done");
+  if (n === 2) $("step2prog").style.width = (cls === "active" && progress ? progress * 100 : 0) + "%";
+}
+function renderPalmPanel() {
+  const r = state.palm && state.palm.reading;
+  stopTour();
+  syncPalmViewButtons();
+  $("palmIntro").hidden = !!r;
+  $("palmResult").hidden = !r;
+  if (!r) {
+    setStep(1, state.source ? "done" : "active"); setStep(2, ""); setStep(3, "");
+    return;
+  }
+  const reveal = $("palmReveal");
+  reveal.classList.remove("reveal"); void reveal.offsetWidth; reveal.classList.add("reveal");
+  $("summaryText").innerHTML = "";
+  r.summary.forEach((s, i) => {
+    const span = document.createElement("span");
+    span.textContent = s.text + (i < r.summary.length - 1 ? " " : "");
+    $("summaryText").appendChild(span);
+  });
+  $("ptEmoji").textContent = r.type.emoji;
+  $("ptName").textContent = r.type.name;
+  $("ptText").textContent = r.type.text;
+  $("gShape").style.left = "50%"; $("gFingers").style.left = "50%";
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    $("gShape").style.left = r.shapePos * 100 + "%";
+    $("gFingers").style.left = r.fingerPos * 100 + "%";
+  }));
+  $("ptTraits").innerHTML = r.traits.map(([icon, title, text]) => `<li>${icon} <b>${title}</b>: ${text}</li>`).join("");
+
+  $("ptThumbText").textContent = r.thumb.text;
+  $("gThumb").style.left = "50%";
+  requestAnimationFrame(() => requestAnimationFrame(() => ($("gThumb").style.left = r.thumb.pos * 100 + "%")));
+
+  const hoverable = (el, on, off) => {
+    el.tabIndex = 0;
+    el.addEventListener("mouseenter", on); el.addEventListener("focus", on);
+    el.addEventListener("mouseleave", off); el.addEventListener("blur", off);
+  };
+  const linesEl = $("ptLines");
+  linesEl.innerHTML = "";
+  Object.keys(LINE_META).forEach(k => {
+    const meta = LINE_META[k], text = r.lines[k];
+    const row = document.createElement("div");
+    row.className = "line-row" + (text ? "" : " absent");
+    row.innerHTML = `<span class="sw" style="background:${meta.color}"></span><div><b style="color:${meta.color}">${meta.icon} ${meta.name}</b>${text || LINE_ABSENT[k]}${k === "life" ? '<small class="muted"> Hover to see the decade ruler.</small>' : ""}</div>`;
+    if (text) hoverable(row, () => (state.hoverLine = k), () => (state.hoverLine = null));
+    linesEl.appendChild(row);
+  });
+
+  const mountsEl = $("ptMounts");
+  mountsEl.innerHTML = "";
+  r.mounts.forEach(mn => {
+    const mt = MOUNTS[mn.key];
+    const row = document.createElement("div");
+    row.className = "mount-row";
+    row.innerHTML = `<span class="glyph">${mt.glyph}</span>
+      <div class="mn"><b>${mt.name}</b><small>${mt.where}</small></div>
+      <div class="lv"><span class="lvl-name">${mn.level}</span><div class="lvl-bar"><span></span></div></div>
+      <p>${mn.text}</p>`;
+    hoverable(row, () => (state.hoverMount = mn.key), () => (state.hoverMount = null));
+    mountsEl.appendChild(row);
+    const bar = row.querySelector(".lvl-bar span");
+    requestAnimationFrame(() => requestAnimationFrame(() => (bar.style.width = Math.round(mn.value * 100) + "%")));
+  });
+
+  $("ptSigns").innerHTML = r.signs.map(s => `<div class="sign-row"><span class="sign-ic">${signSVG(s.sign)}</span>
+      <div><b>${s.title}</b><span class="muted small">${SIGN_NAMES[s.sign]} · </span>${s.text}</div></div>`).join("");
+
+  const dominant = Object.entries(r.worlds).sort((a, b) => b[1] - a[1])[0][0];
+  $("ptWorlds").innerHTML = `<div class="worlds-bar">${Object.entries(r.worlds).map(([k, v]) =>
+      `<span style="width:${(v * 100).toFixed(1)}%;background:${WORLDS[k].color}" title="${WORLDS[k].name} ${Math.round(v * 100)}%"></span>`).join("")}</div>
+    <div class="worlds-legend">${Object.entries(r.worlds).map(([k, v]) =>
+      `<span><i style="background:${WORLDS[k].color}"></i>${WORLDS[k].name} <b class="mono">${Math.round(v * 100)}%</b></span>`).join("")}</div>
+    <p class="small"><b style="color:${WORLDS[dominant].color}">${WORLDS[dominant].name}</b> leads (${WORLDS[dominant].where}). ${WORLDS[dominant].text}</p>`;
+  const tarot = $("tarot");
+  tarot.innerHTML = "";
+  Object.entries(FORTUNES).forEach(([k, f]) => {
+    const slot = document.createElement("div");
+    slot.className = "tslot";
+    slot.innerHTML = `<button class="tcard" aria-label="Reveal your ${f.title.toLowerCase()} fortune">
+        <span class="tface front"><span class="sym">${f.icon}</span><span class="lbl">${f.title}</span><span class="tap">Tap to reveal</span></span>
+        <span class="tface back"><b>${f.icon} ${f.title}</b><span>${r.fortunes[k]}</span></span></button>`;
+    const card = slot.firstElementChild;
+    card.addEventListener("click", () => flipCard(card));
+    tarot.appendChild(slot);
+  });
+
+  $("luckySwatch").style.background = r.color[1];
+  $("luckyColor").textContent = r.color[0];
+  $("luckyDay").textContent = r.day;
+  rollNumber($("luckyNum"), r.number);
+  typeOracle(r.oracle);
+}
+function flipCard(card) {
+  const flipped = card.classList.toggle("flipped");
+  if (flipped) {
+    SOUND.magic();
+    const b = card.getBoundingClientRect();
+    spawnIcons(["✨", "⭐"], b.left + b.width / 2, b.top + b.height / 3, "up", 6);
+  } else SOUND.click();
+}
+$("flipAll").addEventListener("click", () => {
+  const cards = [...document.querySelectorAll(".tcard")];
+  const allFlipped = cards.every(c => c.classList.contains("flipped"));
+  cards.forEach((c, i) => setTimeout(() => {
+    if (allFlipped || !c.classList.contains("flipped")) flipCard(c);
+  }, i * 160));
+});
+let rollTimer = null;
+function rollNumber(el, target) {
+  clearInterval(rollTimer);
+  if (reducedMotion()) { el.textContent = target; return; }
+  let n = 0;
+  rollTimer = setInterval(() => {
+    el.textContent = 1 + Math.floor(Math.random() * 99);
+    if (++n > 16) { clearInterval(rollTimer); el.textContent = target; }
+  }, 55);
+}
+// ---------- spoken guided reading: each part lights up as it is read ----------
+let tourOn = false;
+function clearSpeaking() { document.querySelectorAll(".speaking").forEach(e => e.classList.remove("speaking")); }
+function stopTour() {
+  if (window.speechSynthesis) speechSynthesis.cancel();
+  const was = tourOn;
+  tourOn = false;
+  clearSpeaking();
+  $("summaryText").classList.remove("playing");
+  state.hoverLine = null; state.hoverMount = null;
+  const b = $("tourBtn");
+  if (b) b.textContent = "🔊 Hear my summary";
+  return was;
+}
+const speakable = t => t.replace(/[\u{1F000}-\u{1FFFF}☀-➿️]/gu, "").replace(/\s+/g, " ").trim();
+const withArticle = name => (/^[AEIOU]/i.test(name) ? "an " : "a ") + name;
+function pickVoice() {
+  const vs = speechSynthesis.getVoices();
+  return vs.find(v => /^en-GB/i.test(v.lang) && /female|hazel|libby|sonia|serena|kate|susan/i.test(v.name))
+      || vs.find(v => /^en-GB/i.test(v.lang)) || vs.find(v => /^en/i.test(v.lang)) || null;
+}
+// the summary sentences, each tied to its highlight on the hand and its span in the summary card
+function buildTour(r) {
+  const spans = $("summaryText").children;
+  return r.summary.map((s, i) => ({ ...s, el: spans[i] }));
+}
+function startTour() {
+  const r = state.palm && state.palm.reading;
+  if (!r) return;
+  if (stopTour()) return;                              // the button also stops a reading in progress
+  if (!("speechSynthesis" in window)) { toast("This browser can't read aloud.", "🔇"); return; }
+  tourOn = true;
+  $("tourBtn").textContent = "⏹ Stop";
+  $("summaryText").classList.add("playing");
+  const voice = pickVoice(), steps = buildTour(r);
+  steps.forEach((st, i) => {
+    const u = new SpeechSynthesisUtterance(speakable(st.text));
+    if (voice) u.voice = voice;
+    u.rate = 0.95; u.pitch = 1.05;
+    u.onstart = () => {
+      if (!tourOn) return;
+      clearSpeaking();
+      if (st.el) st.el.classList.add("speaking");
+      state.hoverLine = st.line || null;
+      state.hoverMount = st.mount || null;
+    };
+    if (i === steps.length - 1) u.onend = () => { if (tourOn) stopTour(); };
+    speechSynthesis.speak(u);
+  });
+}
+$("tourBtn").addEventListener("click", startTour);
+$("viewHand").addEventListener("click", () => setPalmView("hand"));
+$("viewFull").addEventListener("click", () => setPalmView("full"));
+
+let typeTimer = null;
+function typeOracle(text) {
+  state.oracleText = text;
+  const el = $("oracle");
+  clearInterval(typeTimer);
+  if (reducedMotion()) { el.textContent = text; return; }
+  let i = 0;
+  el.textContent = "";
+  typeTimer = setInterval(() => {
+    el.textContent = text.slice(0, ++i);
+    if (i >= text.length) clearInterval(typeTimer);
+  }, 22);
+}
+$("askAgain").addEventListener("click", () => {
+  if (!state.palm) return;
+  const current = $("oracle").textContent;
+  let next;
+  do { next = ORACLE[Math.floor(Math.random() * ORACLE.length)]; } while (next === current && ORACLE.length > 1);
+  SOUND.magic();
+  typeOracle(next);
+});
+
+// =====================================================================
+// ✍️ Air drawing: point to write, open hand to erase, pinch with both hands to resize
+// =====================================================================
+const TOOLS = [["pen", "✏️", "Pen"], ["line", "╱", "Line"], ["arrow", "➜", "Arrow"], ["rect", "▭", "Rectangle"], ["circle", "◯", "Circle"],
+               ["tri", "△", "Triangle"], ["star", "☆", "Star"], ["heart", "♡", "Heart"], ["eraser", "🧽", "Eraser"]];
+const INKS = ["#e0a84a", "#ff7a59", "#ff8fb1", "#b28cff", "#5aa9ff", "#5fd39a", "#ece4d4", "#0c1214"];
+const draw = {
+  strokes: store.get("drawing", []), current: null, history: [], redo: [],
+  tool: "pen", color: INKS[0], brush: 8, neon: true, fill: false,
+  rawGesture: "none", rawCount: 0, gesture: "none", smooth: null, resize: null, live: null, lastWheel: 0, saveT: 0,
+};
+if (!Array.isArray(draw.strokes)) draw.strokes = [];
+draw.strokes = draw.strokes.filter(s => s && s.type !== "erase");   // drop old pixel-eraser marks
+
+function drawBadge() { return "✍️ " + TOOLS.find(t => t[0] === draw.tool)[2]; }
+function surfaceSize() { const el = currentMedia(); return { w: el.clientWidth || 1, h: el.clientHeight || 1 }; }
+function saveDrawing() { clearTimeout(draw.saveT); draw.saveT = setTimeout(() => store.set("drawing", draw.strokes), 400); }
+function pushHistory() {
+  draw.history.push(JSON.stringify(draw.strokes));
+  if (draw.history.length > 60) draw.history.shift();
+  draw.redo = [];
+}
+function undo() {
+  if (!draw.history.length) { toast("Nothing to undo", "↶", 1200); return; }
+  draw.redo.push(JSON.stringify(draw.strokes));
+  draw.strokes = JSON.parse(draw.history.pop());
+  saveDrawing(); SOUND.click();
+}
+function redoDraw() {
+  if (!draw.redo.length) { toast("Nothing to redo", "↷", 1200); return; }
+  draw.history.push(JSON.stringify(draw.strokes));
+  draw.strokes = JSON.parse(draw.redo.pop());
+  saveDrawing(); SOUND.click();
+}
+function clearDrawing() {
+  if (!draw.strokes.length) return;
+  pushHistory();
+  draw.strokes = [];
+  saveDrawing();
+  toast("Canvas cleared. Press Undo to bring it back.", "🗑️", 2400);
+  SOUND.click();
+}
+
+// ---------- strokes (stored in 0–1 coordinates so they survive resizing) ----------
+const isFreehand = type => type === "pen" || type === "erase";
+function beginStroke(pt, type, sizePx) {
+  const { w } = surfaceSize();
+  draw.current = {
+    type, color: draw.color, size: (sizePx ?? draw.brush) / w, neon: draw.neon, fill: draw.fill,
+    points: isFreehand(type) ? [[pt.x, pt.y]] : [[pt.x, pt.y], [pt.x, pt.y]],
+  };
+}
+function extendStroke(pt) {
+  const c = draw.current;
+  if (!c) return;
+  if (isFreehand(c.type)) {
+    const last = c.points[c.points.length - 1];
+    if (Math.hypot(pt.x - last[0], pt.y - last[1]) > 0.002) c.points.push([pt.x, pt.y]);
+  } else c.points[1] = [pt.x, pt.y];
+}
+function commitStroke() {
+  const c = draw.current;
+  draw.current = null;
+  if (!c) return;
+  if (!isFreehand(c.type)) {
+    const [a, b] = c.points;
+    if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.01) return;     // too small to be a shape
+  }
+  pushHistory();
+  draw.strokes.push(c);
+  saveDrawing();
+}
+function transformStroke(st, m0, m, s, A) {
+  return { ...st, size: st.size * s, points: st.points.map(([x, y]) => [(m.x + (x * A - m0.x) * s) / A, m.y + (y - m0.y) * s]) };
+}
+
+// ---------- rendering ----------
+function fitCanvas(canvas) {
+  const el = currentMedia();
+  const w = el.clientWidth, h = el.clientHeight;
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, w, h };
+}
+function shapePath(ctx, type, P, lw) {
+  const [a, b] = P;
+  const x0 = Math.min(a[0], b[0]), y0 = Math.min(a[1], b[1]), x1 = Math.max(a[0], b[0]), y1 = Math.max(a[1], b[1]);
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, rx = Math.max(0.5, (x1 - x0) / 2), ry = Math.max(0.5, (y1 - y0) / 2), h = y1 - y0;
+  switch (type) {
+    case "line": ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); break;
+    case "arrow": {
+      const ang = Math.atan2(b[1] - a[1], b[0] - a[0]), L = Math.max(14, lw * 3);
+      ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]);
+      ctx.moveTo(b[0] - L * Math.cos(ang - 0.45), b[1] - L * Math.sin(ang - 0.45)); ctx.lineTo(b[0], b[1]);
+      ctx.lineTo(b[0] - L * Math.cos(ang + 0.45), b[1] - L * Math.sin(ang + 0.45));
+      break;
+    }
+    case "rect": ctx.rect(x0, y0, x1 - x0, y1 - y0); break;
+    case "circle": ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); break;
+    case "tri": ctx.moveTo(cx, y0); ctx.lineTo(x1, y1); ctx.lineTo(x0, y1); ctx.closePath(); break;
+    case "star":
+      for (let i = 0; i < 10; i++) {
+        const r = i % 2 ? 0.42 : 1, ang = -Math.PI / 2 + (i * Math.PI) / 5;
+        const px = cx + Math.cos(ang) * rx * r, py = cy + Math.sin(ang) * ry * r;
+        i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+      }
+      ctx.closePath();
+      break;
+    case "heart":
+      ctx.moveTo(cx, y0 + h * 0.3);
+      ctx.bezierCurveTo(cx, y0, x0, y0, x0, y0 + h * 0.3);
+      ctx.bezierCurveTo(x0, y0 + h * 0.6, cx, y0 + h * 0.8, cx, y1);
+      ctx.bezierCurveTo(cx, y0 + h * 0.8, x1, y0 + h * 0.6, x1, y0 + h * 0.3);
+      ctx.bezierCurveTo(x1, y0, cx, y0, cx, y0 + h * 0.3);
+      ctx.closePath();
+      break;
+  }
+}
+// Each stroke's outline is built once as a Path2D and reused for drawing and for eraser hit-tests.
+const FILLABLE = new Set(["rect", "circle", "tri", "star", "heart"]);
+const pathCache = new WeakMap();
+function strokePath(s, w, h) {
+  const last = s.points[s.points.length - 1];
+  const c = pathCache.get(s);
+  if (c && c.w === w && c.h === h && c.n === s.points.length && c.last === last) return c.path;
+  const P = s.points.map(p => [p[0] * w, p[1] * h]);
+  const lw = Math.max(1, s.size * w);
+  const path = new Path2D();
+  if (s.type === "pen") {
+    if (P.length === 1) path.arc(P[0][0], P[0][1], lw / 2, 0, Math.PI * 2);
+    else {
+      path.moveTo(P[0][0], P[0][1]);
+      for (let i = 1; i < P.length - 1; i++) {
+        path.quadraticCurveTo(P[i][0], P[i][1], (P[i][0] + P[i + 1][0]) / 2, (P[i][1] + P[i + 1][1]) / 2);
+      }
+      path.lineTo(P[P.length - 1][0], P[P.length - 1][1]);
+    }
+  } else shapePath(path, s.type, P, lw);
+  pathCache.set(s, { w, h, n: s.points.length, last, path });
+  return path;
+}
+function drawStroke(ctx, s, w, h) {
+  const lw = Math.max(1, s.size * w), path = strokePath(s, w, h);
+  ctx.save();
+  ctx.lineWidth = lw; ctx.lineCap = "round"; ctx.lineJoin = "round";
+  ctx.strokeStyle = s.color; ctx.fillStyle = s.color;
+  if (s.neon) { ctx.shadowColor = s.color; ctx.shadowBlur = Math.min(30, lw * 1.5 + 8); }
+  if (s.type === "pen" && s.points.length === 1) ctx.fill(path);
+  else {
+    if (s.fill && FILLABLE.has(s.type)) { ctx.globalAlpha = 0.3; ctx.fill(path); ctx.globalAlpha = 1; }
+    ctx.stroke(path);
+  }
+  ctx.restore();
+}
+
+// ---------- stroke eraser: touching a line or shape removes all of it ----------
+const hitCtx = document.createElement("canvas").getContext("2d");
+function strokeHit(s, x, y, r, w, h) {
+  const lw = Math.max(1, s.size * w), path = strokePath(s, w, h);
+  if (s.type === "pen" && s.points.length === 1) return Math.hypot(s.points[0][0] * w - x, s.points[0][1] * h - y) <= r + lw / 2;
+  hitCtx.lineWidth = lw + r * 2;                     // widen the line by the eraser radius
+  hitCtx.lineCap = "round"; hitCtx.lineJoin = "round";
+  if (hitCtx.isPointInStroke(path, x, y)) return true;
+  return s.fill && FILLABLE.has(s.type) && hitCtx.isPointInPath(path, x, y);
+}
+function eraseAt(pt, r) {
+  const { w, h } = surfaceSize();
+  // also check points between the last and current position, so fast moves don't skip strokes
+  const pts = [pt], a = draw.lastErase;
+  if (a) {
+    const steps = Math.min(10, Math.ceil(Math.hypot((pt.x - a.x) * w, (pt.y - a.y) * h) / Math.max(4, r)));
+    for (let i = 1; i < steps; i++) pts.push({ x: a.x + ((pt.x - a.x) * i) / steps, y: a.y + ((pt.y - a.y) * i) / steps });
+  }
+  draw.lastErase = pt;
+  const keep = draw.strokes.filter(s => !pts.some(p => strokeHit(s, p.x * w, p.y * h, r, w, h)));
+  if (keep.length === draw.strokes.length) return;
+  if (!draw.eraseSession) { pushHistory(); draw.eraseSession = true; }   // one undo step per erase
+  draw.strokes = keep;
+  saveDrawing();
+  tone([520, 300], { type: "triangle", gap: 0.04, vol: 0.05, dur: 0.08 });
+}
+function endErase() { draw.eraseSession = false; draw.lastErase = null; }
+const mouseEraseRadius = () => Math.max(10, draw.brush * 1.5);
+function renderInk() {
+  const { ctx, w, h } = fitCanvas(els.ink);
+  ctx.clearRect(0, 0, w, h);
+  draw.strokes.forEach(s => drawStroke(ctx, s, w, h));
+  if (draw.current) drawStroke(ctx, draw.current, w, h);
+  const empty = !draw.strokes.length && !draw.current;
+  if (els.boardHint.hidden !== !empty) els.boardHint.hidden = !empty;
+}
+
+// ---------- hand gestures ----------
+function readGesture(lm, w, h) {
+  const at = i => ({ x: 1 - lm[i].x, y: lm[i].y });                 // mirrored, like the video
+  const dpx = (a, b) => Math.hypot((lm[a].x - lm[b].x) * w, (lm[a].y - lm[b].y) * h);
+  const dn = (a, b) => Math.hypot(lm[a].x - lm[b].x, lm[a].y - lm[b].y);
+  const handSize = dpx(0, 9);
+  const ext = [[8, 6], [12, 10], [16, 14], [20, 18]].map(([tip, pip]) => dn(0, tip) > dn(0, pip) * 1.12);
+  let gesture = "idle";
+  if (dpx(4, 8) < handSize * 0.28) gesture = "pinch";                 // thumb tip touching index tip
+  else if (ext.every(Boolean)) gesture = "erase";                     // open hand
+  else if (ext[0] && !ext[1] && !ext[2]) gesture = "draw";            // only the index finger up
+  else if (ext[0] && ext[1] && !ext[2] && !ext[3]) gesture = "peace"; // index + middle: next colour
+  const t = at(4), i8 = at(8);
+  const palmIds = [0, 5, 9, 13, 17];
+  return {
+    lm, gesture, handSize,
+    tip: i8,
+    pinch: { x: (t.x + i8.x) / 2, y: (t.y + i8.y) / 2 },
+    palm: { x: palmIds.reduce((s, i) => s + at(i).x, 0) / 5, y: palmIds.reduce((s, i) => s + at(i).y, 0) / 5 },
+  };
+}
+function applyResize(a, b, w, h) {
+  const A = w / h;
+  const pa = { x: a.x * A, y: a.y }, pb = { x: b.x * A, y: b.y };
+  const d = Math.hypot(pa.x - pb.x, pa.y - pb.y), m = { x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2 };
+  if (!draw.resize) {
+    pushHistory();
+    draw.resize = { base: JSON.parse(JSON.stringify(draw.strokes)), d0: Math.max(d, 1e-3), m0: m };
+  }
+  const s = Math.max(0.2, Math.min(5, d / draw.resize.d0));
+  draw.strokes = draw.resize.base.map(st => transformStroke(st, draw.resize.m0, m, s, A));
+  return { a, b, scale: s };
+}
+function finishResize() { if (draw.resize) { draw.resize = null; saveDrawing(); } }
+function updateGestureUI() {
+  $("gcDraw").classList.toggle("active", draw.gesture === "draw");
+  $("gcErase").classList.toggle("active", draw.gesture === "erase");
+  $("gcResize").classList.toggle("active", draw.gesture === "resize");
+  $("gcPeace").classList.toggle("active", draw.gesture === "peace");
+}
+function endLiveDrawing() {
+  commitStroke();
+  endErase();
+  finishResize();
+  draw.live = null; draw.gesture = "none"; draw.rawGesture = "none"; draw.smooth = null;
+  updateGestureUI();
+}
+const GESTURE_CALLOUT = {
+  draw: "✍️ Writing",
+  erase: "🧽 Erasing",
+  idle: "☝️ Write · 🖐️ Erase · ✌️ Colour · 🤏🤏 Resize",
+  none: "✋ Show your hand to the camera",
+};
+function liveDrawTick(now) {
+  if (!handObj) { getHand().catch(() => {}); setCallout("✋ Loading hand tracking…"); return; }
+  if (handMode !== "VIDEO") {
+    if (!handSwitching) { handSwitching = true; setHandMode(handObj, "VIDEO").finally(() => (handSwitching = false)); }
+    return;
+  }
+  if (els.video.readyState < 2) return;
+  const { w, h } = surfaceSize();
+  const res = handObj.detectForVideo(els.video, now);
+  const hands = (res.landmarks || []).map(lm => readGesture(lm, w, h));
+
+  let raw = "none", hand = null;
+  if (hands.length >= 2 && hands[0].gesture === "pinch" && hands[1].gesture === "pinch") raw = "resize";
+  else if (hands.length) {
+    hand = hands.find(x => x.gesture === "draw") || hands.find(x => x.gesture === "erase") || hands[0];
+    raw = hand.gesture === "pinch" ? "idle" : hand.gesture;
+  }
+  // only switch gesture after it's been seen for 3 frames in a row (stops flicker)
+  if (raw === draw.rawGesture) draw.rawCount++; else { draw.rawGesture = raw; draw.rawCount = 1; }
+  if (draw.rawCount >= 3 && raw !== draw.gesture) {
+    const prev = draw.gesture;
+    if (prev === "draw" || prev === "erase") { commitStroke(); endErase(); }
+    if (prev === "resize") finishResize();
+    draw.gesture = raw;
+    draw.smooth = null;
+    updateGestureUI();
+    if (raw === "peace") {                              // ✌️ switches to the next ink colour, once per gesture
+      setInk(INKS[(INKS.indexOf(draw.color) + 1) % INKS.length]);
+      syncFsUI();
+      tone([880, 1175], { type: "triangle", gap: 0.06, vol: 0.05, dur: 0.12 });
+    } else if (raw === "draw" || raw === "erase" || raw === "resize") SOUND.click();
+  }
+
+  const g = draw.gesture;
+  const smoothTo = p => {
+    draw.smooth = draw.smooth ? { x: draw.smooth.x + (p.x - draw.smooth.x) * 0.5, y: draw.smooth.y + (p.y - draw.smooth.y) * 0.5 } : { ...p };
+    return draw.smooth;
+  };
+  let cursor = null;
+  if (g === "draw" && hand && hand.gesture === "draw") {
+    const pt = smoothTo(hand.tip);
+    if (draw.tool === "eraser") {                         // pointing with the Eraser tool picked
+      eraseAt(pt, mouseEraseRadius());
+      cursor = { kind: "erase", x: pt.x, y: pt.y, r: mouseEraseRadius() };
+    } else {
+      if (!draw.current) beginStroke(pt, draw.tool); else extendStroke(pt);
+      cursor = { kind: "draw", x: pt.x, y: pt.y };
+    }
+  } else if (g === "erase" && hand && hand.gesture === "erase") {
+    const pt = smoothTo(hand.palm), r = hand.handSize * 0.45;
+    eraseAt(pt, r);
+    cursor = { kind: "erase", x: pt.x, y: pt.y, r };
+  } else if (g === "resize" && hands.length >= 2) {
+    cursor = { kind: "resize", ...applyResize(hands[0].pinch, hands[1].pinch, w, h) };
+  } else if (hand) {
+    cursor = { kind: "hover", x: hand.tip.x, y: hand.tip.y };
+  }
+  draw.live = { hands, cursor };
+  setCallout(g === "resize" && cursor ? `↔️ Resizing <span class="mono">×${cursor.scale.toFixed(2)}</span>`
+    : g === "peace" ? `✌️ Colour <span class="ink-dot" style="background:${draw.color}"></span>`
+    : GESTURE_CALLOUT[g] || GESTURE_CALLOUT.idle);
+}
+function drawDrawOverlay(w, h) {
+  if (draw.tool === "eraser" && draw.mouse) {
+    octx.save();
+    octx.strokeStyle = "#ece4d4"; octx.lineWidth = 1.5; octx.setLineDash([5, 5]);
+    octx.beginPath(); octx.arc(draw.mouse.x * w, draw.mouse.y * h, mouseEraseRadius(), 0, Math.PI * 2); octx.stroke();
+    octx.restore();
+  }
+  const live = draw.live;
+  if (!live || state.source !== "camera") return;
+  live.hands.forEach(hd => drawHandSkeleton(hd.lm.map(p => ({ x: (1 - p.x) * w, y: p.y * h })), "rgba(236, 228, 212, 0.35)", 1.5, 2.5));
+  const c = live.cursor;
+  if (!c) return;
+  octx.save();
+  if (c.kind === "draw" || c.kind === "hover") {
+    const x = c.x * w, y = c.y * h;
+    octx.strokeStyle = draw.color; octx.lineWidth = 2;
+    octx.beginPath(); octx.arc(x, y, Math.max(6, draw.brush / 2 + 4), 0, Math.PI * 2); octx.stroke();
+    if (c.kind === "draw") { octx.fillStyle = draw.color; octx.beginPath(); octx.arc(x, y, draw.brush / 2, 0, Math.PI * 2); octx.fill(); }
+  } else if (c.kind === "erase") {
+    octx.strokeStyle = "#ece4d4"; octx.lineWidth = 2; octx.setLineDash([6, 6]);
+    octx.beginPath(); octx.arc(c.x * w, c.y * h, c.r, 0, Math.PI * 2); octx.stroke();
+  } else if (c.kind === "resize") {
+    const a = { x: c.a.x * w, y: c.a.y * h }, b = { x: c.b.x * w, y: c.b.y * h };
+    octx.strokeStyle = "#e0a84a"; octx.lineWidth = 2; octx.setLineDash([8, 6]);
+    octx.beginPath(); octx.moveTo(a.x, a.y); octx.lineTo(b.x, b.y); octx.stroke();
+    octx.setLineDash([]); octx.fillStyle = "#e0a84a";
+    [a, b].forEach(p => { octx.beginPath(); octx.arc(p.x, p.y, 8, 0, Math.PI * 2); octx.fill(); });
+    const label = `×${c.scale.toFixed(2)}`, mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    octx.font = "600 13px 'JetBrains Mono', monospace";
+    const lw = octx.measureText(label).width + 14;
+    octx.fillStyle = "rgba(12, 18, 20, 0.85)"; roundRect(octx, mx - lw / 2, my - 26, lw, 22, 7); octx.fill();
+    octx.fillStyle = "#e0a84a"; octx.fillText(label, mx - lw / 2 + 7, my - 10.5);
+  }
+  octx.restore();
+}
+
+// ---------- mouse / touch drawing ----------
+let pointerDrawing = false;
+function normPoint(e) {
+  const r = els.overlay.getBoundingClientRect();
+  return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
+}
+els.overlay.addEventListener("pointerdown", e => {
+  if (state.mode !== "draw") return;
+  e.preventDefault();
+  try { els.overlay.setPointerCapture(e.pointerId); } catch {}
+  pointerDrawing = true;
+  if (draw.tool === "eraser") eraseAt(normPoint(e), mouseEraseRadius());
+  else beginStroke(normPoint(e), draw.tool);
+});
+els.overlay.addEventListener("pointermove", e => {
+  if (state.mode !== "draw") return;
+  draw.mouse = normPoint(e);
+  if (!pointerDrawing) return;
+  if (draw.tool === "eraser") eraseAt(draw.mouse, mouseEraseRadius());
+  else extendStroke(draw.mouse);
+});
+els.overlay.addEventListener("pointerleave", () => (draw.mouse = null));
+["pointerup", "pointercancel"].forEach(ev => els.overlay.addEventListener(ev, () => {
+  if (!pointerDrawing) return;
+  pointerDrawing = false;
+  commitStroke();
+  endErase();
+}));
+els.overlay.addEventListener("wheel", e => {
+  if (state.mode !== "draw" || !draw.strokes.length) return;
+  e.preventDefault();
+  const r = els.overlay.getBoundingClientRect(), A = r.width / r.height;
+  const p = { x: ((e.clientX - r.left) / r.width) * A, y: (e.clientY - r.top) / r.height };
+  const now = performance.now();
+  if (now - draw.lastWheel > 500) pushHistory();                     // one undo step per scroll gesture
+  draw.lastWheel = now;
+  const s = Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015));      // ctrlKey = trackpad pinch
+  draw.strokes = draw.strokes.map(st => transformStroke(st, p, p, s, A));
+  saveDrawing();
+}, { passive: false });
+
+// ---------- draw panel controls ----------
+const toolsEl = $("tools");
+TOOLS.forEach(([key, icon, name]) => {
+  const b = document.createElement("button");
+  b.className = "tool";
+  b.dataset.tool = key;
+  b.innerHTML = `<span>${icon}</span><span>${name}</span>`;
+  b.addEventListener("click", () => setTool(key));
+  toolsEl.appendChild(b);
+});
+function setTool(key, silent) {
+  draw.tool = key;
+  [...toolsEl.children].forEach(b => b.setAttribute("aria-pressed", b.dataset.tool === key));
+  renderFacePanel(false);
+  if (!silent) SOUND.click();
+}
+const swatchesEl = $("swatches");
+INKS.forEach(col => {
+  const b = document.createElement("button");
+  b.className = "sw-btn";
+  b.style.background = col;
+  b.dataset.color = col;
+  b.setAttribute("aria-label", "Ink colour " + col);
+  b.addEventListener("click", () => setInk(col));
+  swatchesEl.appendChild(b);
+});
+const customColor = document.createElement("input");
+customColor.type = "color"; customColor.className = "custom-color"; customColor.value = "#ffffff";
+customColor.setAttribute("aria-label", "Custom ink colour");
+customColor.addEventListener("input", () => setInk(customColor.value));
+swatchesEl.appendChild(customColor);
+function setInk(col) {
+  draw.color = col;
+  [...swatchesEl.querySelectorAll(".sw-btn")].forEach(b => b.setAttribute("aria-pressed", b.dataset.color === col));
+  if (draw.tool === "eraser") setTool("pen", true);
+}
+$("brush").addEventListener("input", e => { draw.brush = +e.target.value; $("brushVal").textContent = draw.brush + " px"; });
+$("neon").addEventListener("change", e => (draw.neon = e.target.checked));
+$("fillShapes").addEventListener("change", e => (draw.fill = e.target.checked));
+$("undoBtn").addEventListener("click", undo);
+$("redoBtn").addEventListener("click", redoDraw);
+$("clearInk").addEventListener("click", clearDrawing);
+$("saveInk").addEventListener("click", () => { snap(); toast("Drawing saved to your snapshots below.", "📸", 2000); });
+setTool("pen", true); setInk(INKS[0]);
+
+// =====================================================================
+// Drawing (one loop for everything on the stage)
+// =====================================================================
+function fitOverlay() {
+  const el = currentMedia();
+  const w = el.clientWidth, h = el.clientHeight;
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  if (els.overlay.width !== Math.round(w * dpr) || els.overlay.height !== Math.round(h * dpr)) {
+    els.overlay.width = Math.round(w * dpr);
+    els.overlay.height = Math.round(h * dpr);
+  }
+  octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { w, h };
+}
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(x, y, w, h, r); else ctx.rect(x, y, w, h);
+}
+function brackets(ctx, x, y, w, h, len) {
+  const L = Math.min(len, w / 3, h / 3);
+  ctx.beginPath();
+  ctx.moveTo(x, y + L); ctx.lineTo(x, y); ctx.lineTo(x + L, y);
+  ctx.moveTo(x + w - L, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + L);
+  ctx.moveTo(x + w, y + h - L); ctx.lineTo(x + w, y + h); ctx.lineTo(x + w - L, y + h);
+  ctx.moveTo(x + L, y + h); ctx.lineTo(x, y + h); ctx.lineTo(x, y + h - L);
+  ctx.stroke();
+}
+function drawFaces(w, h) {
+  const [nw] = naturalSize();
+  if (!nw) return;
+  const s = w / nw, mirrored = state.source === "camera";
+  state.faces.forEach((f, i) => {
+    const tx = (mirrored ? nw - f.box.x - f.box.w : f.box.x) * s, ty = f.box.y * s, tw = f.box.w * s, th = f.box.h * s;
+    let d = state.disp[i];
+    if (!d) d = state.disp[i] = { x: tx, y: ty, w: tw, h: th };
+    const k = mirrored ? 0.35 : 1;
+    d.x += (tx - d.x) * k; d.y += (ty - d.y) * k; d.w += (tw - d.w) * k; d.h += (th - d.h) * k;
+
+    const color = EMO[f.top].color;
+    const selected = i === state.selected, hover = i === state.hoverFace;
+    octx.save();
+    if (selected || hover) {
+      octx.fillStyle = color + "1f";
+      roundRect(octx, d.x, d.y, d.w, d.h, 10); octx.fill();
+      octx.shadowColor = color; octx.shadowBlur = 14;
+    }
+    octx.strokeStyle = color;
+    octx.lineWidth = selected ? 4 : 2.5;
+    octx.lineCap = "round";
+    brackets(octx, d.x, d.y, d.w, d.h, 26);
+    octx.restore();
+
+    const label = `${EMO[f.top].emoji} ${f.top} ${Math.round(f.score * 100)}%  ·  ~${f.age}`;
+    octx.font = "600 13px 'DM Sans', system-ui, sans-serif";
+    const lw = octx.measureText(label).width + 16;
+    const ly = d.y > 32 ? d.y - 30 : d.y + d.h + 6;
+    const lx = Math.min(Math.max(0, d.x + d.w / 2 - lw / 2), w - lw);
+    octx.fillStyle = "rgba(12, 18, 20, 0.85)";
+    roundRect(octx, lx, ly, lw, 24, 8); octx.fill();
+    octx.strokeStyle = color; octx.lineWidth = 1; octx.stroke();
+    octx.fillStyle = "#ece4d4";
+    octx.fillText(label, lx + 8, ly + 16.5);
+  });
+}
+function drawHandSkeleton(P, color, lineW, dotR) {
+  octx.strokeStyle = color; octx.lineWidth = lineW; octx.lineCap = "round";
+  HAND_CONNECTIONS.forEach(([a, b]) => { octx.beginPath(); octx.moveTo(P[a].x, P[a].y); octx.lineTo(P[b].x, P[b].y); octx.stroke(); });
+  octx.fillStyle = color;
+  P.forEach(p => { octx.beginPath(); octx.arc(p.x, p.y, dotR, 0, Math.PI * 2); octx.fill(); });
+}
+function drawPalmReading(w, h, now) {
+  const pr = state.palm;
+  const P = pr.lm.map(p => ({ x: p.x * w, y: p.y * h }));
+  drawHandSkeleton(P, "rgba(236, 228, 212, 0.28)", 1.5, 2.5);
+  const r = pr.reading;
+  const k = Math.min(1, (now - pr.t0) / 2200);
+  const scale = Math.max(0.7, Math.min(1.4, Math.hypot(P[0].x - P[9].x, P[0].y - P[9].y) / 160));
+  const M = mountPoints(P);
+  const focus = state.hoverLine || state.hoverMount;
+
+  // planet glyphs on the mounts (as on the book's chapter 2 plate)
+  if (k >= 1) {
+    Object.entries(MOUNTS).forEach(([key, mt]) => {
+      const p = M[key], hot = state.hoverMount === key;
+      octx.save();
+      if (hot) {
+        const g = octx.createRadialGradient(p.x, p.y, 0, p.x, p.y, 42 * scale);
+        g.addColorStop(0, "rgba(224, 168, 74, 0.55)"); g.addColorStop(1, "rgba(224, 168, 74, 0)");
+        octx.fillStyle = g;
+        octx.beginPath(); octx.arc(p.x, p.y, 42 * scale, 0, Math.PI * 2); octx.fill();
+      }
+      octx.globalAlpha = focus && !hot ? 0.25 : hot ? 1 : 0.75;
+      octx.font = `600 ${Math.round((hot ? 22 : 15) * scale)}px Fraunces, Georgia, serif`;
+      octx.textAlign = "center"; octx.textBaseline = "middle";
+      octx.fillStyle = "rgba(12, 18, 20, 0.55)";
+      octx.beginPath(); octx.arc(p.x, p.y, (hot ? 15 : 11) * scale, 0, Math.PI * 2); octx.fill();
+      octx.fillStyle = "#e0a84a";
+      octx.fillText(mt.glyph, p.x, p.y + 1);
+      if (hot) {
+        octx.font = "700 12px 'DM Sans', system-ui, sans-serif";
+        const label = "Mount of " + mt.name, lw = octx.measureText(label).width + 14;
+        octx.fillStyle = "rgba(12, 18, 20, 0.85)";
+        roundRect(octx, p.x - lw / 2, p.y + 20 * scale, lw, 20, 7); octx.fill();
+        octx.fillStyle = "#e0a84a"; octx.fillText(label, p.x, p.y + 20 * scale + 10.5);
+      }
+      octx.restore();
+    });
+  }
+
+  palmLines(P, r.present).forEach((l, i) => {
+    const t = clamp01(k * 2.2 - i * 0.24);
+    if (t <= 0) return;
+    const meta = LINE_META[l.key];
+    const dim = focus && state.hoverLine !== l.key;
+    const hot = state.hoverLine === l.key;
+    octx.save();
+    octx.globalAlpha = dim ? 0.18 : 1;
+    octx.strokeStyle = meta.color; octx.shadowColor = meta.color; octx.shadowBlur = hot ? 22 : 10;
+    octx.lineWidth = (hot ? 6 : 3.5) * scale; octx.lineCap = "round";
+    octx.beginPath();
+    for (let j = 0; j <= 32; j++) { const p = curvePoint(l, (j / 32) * t); j ? octx.lineTo(p.x, p.y) : octx.moveTo(p.x, p.y); }
+    octx.stroke();
+    const roomForLabels = Math.hypot(P[0].x - P[9].x, P[0].y - P[9].y) > 150;   // small hands: label on hover only
+    if (t >= 1 && (hot || (!focus && roomForLabels))) {
+      const p = curvePoint(l, l.key === "fate" || l.key === "sun" || l.key === "health" ? 0.62 : 0.5);
+      octx.shadowBlur = 0;
+      octx.font = "700 11px 'DM Sans', system-ui, sans-serif";
+      const lw = octx.measureText(meta.short).width + 12;
+      octx.fillStyle = meta.color;
+      roundRect(octx, p.x - lw / 2, p.y - 22, lw, 17, 6); octx.fill();
+      octx.fillStyle = "#0c1214";
+      octx.fillText(meta.short, p.x - lw / 2 + 6, p.y - 9.5);
+    }
+    // decade ruler along the Life line (chapter 3)
+    if (hot && l.key === "life") {
+      octx.shadowBlur = 0;
+      octx.font = "600 10px 'JetBrains Mono', monospace";
+      octx.textAlign = "center"; octx.textBaseline = "middle";
+      LIFE_AGES.forEach(([age, at]) => {
+        const a = curvePoint(l, at), b = curvePoint(l, Math.min(1, at + 0.01));
+        const nx = -(b.y - a.y), ny = b.x - a.x, len = Math.hypot(nx, ny) || 1;
+        const ux = nx / len, uy = ny / len;
+        octx.strokeStyle = "#ece4d4"; octx.lineWidth = 1.5;
+        octx.beginPath(); octx.moveTo(a.x - ux * 6, a.y - uy * 6); octx.lineTo(a.x + ux * 6, a.y + uy * 6); octx.stroke();
+        octx.fillStyle = "rgba(12, 18, 20, 0.8)";
+        octx.beginPath(); octx.arc(a.x + ux * 17, a.y + uy * 17, 10, 0, Math.PI * 2); octx.fill();
+        octx.fillStyle = "#ece4d4";
+        octx.fillText(age, a.x + ux * 17, a.y + uy * 17);
+      });
+    }
+    octx.restore();
+  });
+
+  // signs found on the hand (chapter 8)
+  if (k >= 1) {
+    r.signs.forEach(s => {
+      const p = M[s.mount] || M.plain;
+      const off = s.mount === "plain" ? 0 : 16 * scale;
+      octx.save();
+      octx.globalAlpha = focus ? 0.35 : 1;
+      drawSignGlyph(octx, s.sign, p.x + off, p.y - off, 7 * scale, "#ffffff");
+      octx.restore();
+    });
+  }
+}
+function drawPalmLive(w, h) {
+  const { lm, open, progress } = state.palmLive;
+  const P = lm.map(p => ({ x: (1 - p.x) * w, y: p.y * h }));     // mirrored like the video
+  const color = open ? "#5fd39a" : "#f2c14e";
+  octx.save();
+  octx.shadowColor = color; octx.shadowBlur = 10;
+  drawHandSkeleton(P, color, 3, 4);
+  octx.restore();
+  const c = P[9];
+  octx.lineWidth = 6; octx.lineCap = "round";
+  octx.strokeStyle = "rgba(12, 18, 20, 0.65)";
+  octx.beginPath(); octx.arc(c.x, c.y, 30, 0, Math.PI * 2); octx.stroke();
+  octx.strokeStyle = "#e0a84a";
+  octx.beginPath(); octx.arc(c.x, c.y, 30, -Math.PI / 2, -Math.PI / 2 + progress * Math.PI * 2); octx.stroke();
+}
+
+let lastFrame = 0;
+function frame(now) {
+  requestAnimationFrame(frame);
+  // smooth age counter
+  if (state.ageTarget != null) {
+    state.ageShown += (state.ageTarget - state.ageShown) * 0.12;
+    $("ageNum").textContent = Math.round(state.ageShown);
+  }
+  if (now - fpsAt > 1000) { fps = fpsCount; fpsCount = 0; fpsAt = now; }
+  challengeTick(now);
+  if (!state.source && state.mode !== "draw") return;
+  const [nw, nh] = naturalSize();
+  if (nw && nh) {                                    // aspect ratio for full-screen sizing
+    const ar = (nw / nh).toFixed(4);
+    if (els.media.style.getPropertyValue("--ar") !== ar) els.media.style.setProperty("--ar", ar);
+  }
+  if (state.source === "camera") {
+    if (state.mode === "face") liveFaceTick(now);
+    else if (state.mode === "palm") livePalmTick(now);
+    else liveDrawTick(now);
+  }
+  const { w, h } = fitOverlay();
+  octx.clearRect(0, 0, w, h);
+  if (state.mode === "draw") { renderInk(); drawDrawOverlay(w, h); }
+  else if (state.mode === "face") drawFaces(w, h);
+  else if (state.palmLive && state.source === "camera") drawPalmLive(w, h);
+  else if (state.palm) drawPalmReading(w, h, now);
+  if (now - lastFrame > 250) { drawTimeline(); lastFrame = now; }
+}
+requestAnimationFrame(frame);
+
+// hover & click faces on the stage
+els.overlay.addEventListener("pointermove", e => {
+  if (state.mode !== "face") return;
+  const r = els.overlay.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  state.hoverFace = state.disp.findIndex(d => d && x >= d.x && x <= d.x + d.w && y >= d.y && y <= d.y + d.h);
+  els.overlay.style.cursor = state.hoverFace >= 0 ? "pointer" : "default";
+});
+els.overlay.addEventListener("pointerleave", () => (state.hoverFace = -1));
+els.overlay.addEventListener("click", () => { if (state.hoverFace >= 0) selectFace(state.hoverFace); });
+
+// =====================================================================
+// Snapshots
+// =====================================================================
+function captureFrame(withOverlay) {
+  const el = currentMedia();
+  const [nw, nh] = naturalSize();
+  const c = document.createElement("canvas");
+  c.width = nw; c.height = nh;
+  const x = c.getContext("2d");
+  if (el === els.board) {
+    x.fillStyle = "#0f1719";
+    x.fillRect(0, 0, nw, nh);
+  } else {
+    if (state.source === "camera") { x.translate(nw, 0); x.scale(-1, 1); }
+    x.drawImage(el, 0, 0, nw, nh);
+    x.setTransform(1, 0, 0, 1, 0, 0);
+  }
+  if (state.mode === "draw") {                    // a saved drawing includes the ink
+    x.drawImage(els.ink, 0, 0, nw, nh);
+    const img = c.toDataURL("image/jpeg", 0.9);
+    return { raw: img, shown: img };
+  }
+  const raw = c.toDataURL("image/jpeg", 0.9);
+  let shown = raw;
+  if (withOverlay) { x.drawImage(els.overlay, 0, 0, nw, nh); shown = c.toDataURL("image/jpeg", 0.8); }
+  return { raw, shown };
+}
+function addSnapshot(raw, thumb) {
+  els.filmWrap.hidden = false;
+  const b = document.createElement("button");
+  b.title = "Analyse this snapshot";
+  const img = document.createElement("img");
+  img.src = thumb; img.alt = "Snapshot";
+  b.appendChild(img);
+  b.addEventListener("click", () => loadPhoto(raw));
+  els.film.prepend(b);
+  while (els.film.children.length > 10) els.film.lastChild.remove();
+}
+function snap() {
+  if (!state.source && state.mode !== "draw") { toast("Start the camera or load a photo first.", "📸"); return; }
+  const { raw, shown } = captureFrame(true);
+  addSnapshot(raw, shown);
+  els.flash.classList.remove("go"); void els.flash.offsetWidth; els.flash.classList.add("go");
+  SOUND.shutter();
+}
+
+// =====================================================================
+// Mode, toggles, buttons, keyboard
+// =====================================================================
+const DROP_COPY = {
+  face: { orb: "😀", title: "Show me a face", text: "Start your camera for a live reading, or upload a photo. Every face gets its expression and approximate age." },
+  palm: { orb: "🔮", title: "Show me your palm", text: "Hold your open palm up to the camera, or upload a photo of it. You'll get your hand type, palm lines and a fortune." },
+};
+function setMode(mode) {
+  if (state.mode === mode) return;
+  if (state.mode === "draw") endLiveDrawing();
+  state.mode = mode;
+  $("modes").dataset.mode = mode;
+  $("modeFace").setAttribute("aria-selected", mode === "face");
+  $("modePalm").setAttribute("aria-selected", mode === "palm");
+  $("modeDraw").setAttribute("aria-selected", mode === "draw");
+  $("facePanel").hidden = mode !== "face";
+  $("palmPanel").hidden = mode !== "palm";
+  $("drawPanel").hidden = mode !== "draw";
+  const copy = DROP_COPY[mode];
+  if (copy) { $("orb").textContent = copy.orb; $("dropTitle").textContent = copy.title; $("dropText").textContent = copy.text; }
+  if (mode !== "face") endChallenge(true);
+  setCallout(null);
+  showMedia(state.source);
+  restoreFullPhoto();
+  stopTour();
+  state.faces = []; state.disp = []; state.faceHist = []; state.palm = null; state.palmLive = null; state.timeline = [];
+  palmSteadyMs = 0;
+  renderFacePanel(true);
+  renderPalmPanel();
+  SOUND.click();
+  if (mode === "palm" || (mode === "draw" && state.stream)) getHand().catch(() => toast("Hand tracking didn't load. Check your internet connection.", "⚠️"));
+  if (state.source === "photo") analyzePhoto();
+  syncFsUI();
+}
+$("modeFace").addEventListener("click", () => setMode("face"));
+$("modePalm").addEventListener("click", () => setMode("palm"));
+$("modeDraw").addEventListener("click", () => setMode("draw"));
+
+function syncToggles() {
+  $("fxBtn").setAttribute("aria-pressed", state.effects);
+  $("soundBtn").setAttribute("aria-pressed", state.sound);
+  $("soundBtn").textContent = state.sound ? "🔊" : "🔇";
+}
+function toggleEffects() { state.effects = !state.effects; store.set("effects", state.effects); syncToggles(); toast(`Effects ${state.effects ? "on" : "off"}`, "✨", 1400); }
+function toggleSound() { state.sound = !state.sound; store.set("sound", state.sound); syncToggles(); SOUND.click(); toast(`Sound ${state.sound ? "on" : "off"}`, state.sound ? "🔊" : "🔇", 1400); }
+syncToggles();
+$("fxBtn").addEventListener("click", toggleEffects);
+$("soundBtn").addEventListener("click", toggleSound);
+
+const helpEl = $("help");
+function toggleHelp(show = helpEl.hidden) { helpEl.hidden = !show; if (show) $("helpClose").focus(); }
+$("helpBtn").addEventListener("click", () => toggleHelp(true));
+$("helpClose").addEventListener("click", () => toggleHelp(false));
+helpEl.addEventListener("click", e => { if (e.target === helpEl) toggleHelp(false); });
+
+els.camBtn.addEventListener("click", toggleCamera);
+$("dropCam").addEventListener("click", startCamera);
+els.uploadBtn.addEventListener("click", () => els.fileInput.click());
+$("dropUpload").addEventListener("click", () => els.fileInput.click());
+els.snapBtn.addEventListener("click", snap);
+els.gameBtn.addEventListener("click", startChallenge);
+els.clearBtn.addEventListener("click", () => {
+  if (state.stream) stopCamera(); else { state.source = null; resetResults(); showMedia(null); }
+  setStatus(faceModelsReady ? "Ready" : "Loading face models…", faceModelsReady ? "ok" : "loading");
+});
+
+// =====================================================================
+// Full screen (real full screen when allowed, otherwise fills the window)
+// =====================================================================
+let fsFake = false;
+const isFs = () => els.stage.classList.contains("is-fs");
+const floatingLayers = () => [els.toasts, $("confettiCanvas")];
+async function enterFs() {
+  if (isFs()) return;
+  els.stage.classList.add("is-fs");
+  document.body.classList.add("fs-open");
+  floatingLayers().forEach(el => els.stage.appendChild(el));
+  fsFake = true;                                      // fills the window until real full screen is granted
+  syncFsUI();
+  SOUND.click();
+  try {
+    if (els.stage.requestFullscreen) await els.stage.requestFullscreen({ navigationUI: "hide" });
+  } catch {}                                          // blocked (e.g. inside an embedded page): keep the window fill
+  syncFsUI();
+}
+async function exitFs() {
+  if (!isFs()) return;
+  if (document.fullscreenElement) { try { await document.exitFullscreen(); } catch {} }
+  leaveFsLayout();
+}
+function leaveFsLayout() {
+  els.stage.classList.remove("is-fs");
+  document.body.classList.remove("fs-open");
+  floatingLayers().forEach(el => document.body.appendChild(el));
+  fsFake = false;
+  syncFsUI();
+}
+function toggleFs() { isFs() ? exitFs() : enterFs(); }
+document.addEventListener("fullscreenchange", () => {
+  if (document.fullscreenElement) { fsFake = false; return; }
+  if (isFs() && !fsFake) leaveFsLayout();             // left with Esc or the browser's own control
+});
+function syncFsUI() {
+  const on = isFs();
+  $("fsBtn").textContent = on ? "✕" : "⛶";
+  $("fsBtn").setAttribute("aria-label", on ? "Exit full screen" : "Enter full screen");
+  $("fsBtn").title = on ? "Exit full screen (Esc)" : "Full screen (V)";
+  document.querySelectorAll("[data-fsmode]").forEach(b => b.setAttribute("aria-pressed", b.dataset.fsmode === state.mode));
+  document.querySelectorAll(".fs-draw").forEach(b => (b.hidden = state.mode !== "draw"));
+  $("fsCam").textContent = state.stream ? "⏹" : "📷";
+  $("fsCam").setAttribute("aria-pressed", !!state.stream);
+  $("fsInkDot").style.background = draw.color;
+}
+$("fsBtn").addEventListener("click", toggleFs);
+$("fsBtn2").addEventListener("click", toggleFs);
+$("fsExit").addEventListener("click", exitFs);
+document.querySelectorAll("[data-fsmode]").forEach(b => b.addEventListener("click", () => { setMode(b.dataset.fsmode); syncFsUI(); }));
+$("fsCam").addEventListener("click", async () => { await toggleCamera(); syncFsUI(); });
+$("fsSnap").addEventListener("click", snap);
+$("fsUndo").addEventListener("click", undo);
+$("fsClear").addEventListener("click", clearDrawing);
+$("fsColor").addEventListener("click", () => {
+  const i = INKS.indexOf(draw.color);
+  setInk(INKS[(i + 1) % INKS.length]);
+  syncFsUI();
+});
+syncFsUI();
+
+document.addEventListener("keydown", e => {
+  if (e.target.closest && e.target.closest("input")) return;
+  if (e.key === "Escape" && isFs()) { exitFs(); return; }
+  if ((e.ctrlKey || e.metaKey) && state.mode === "draw" && ["z", "y"].includes(e.key.toLowerCase())) {
+    e.preventDefault();
+    (e.key.toLowerCase() === "y" || e.shiftKey) ? redoDraw() : undo();
+    return;
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === "Escape") { toggleHelp(false); return; }
+  if (!helpEl.hidden) return;
+  const actions = { f: () => setMode("face"), p: () => setMode("palm"), d: () => setMode("draw"), c: toggleCamera, u: () => els.fileInput.click(),
+                    s: snap, g: startChallenge, e: toggleEffects, m: toggleSound, z: undo, y: redoDraw, v: toggleFs, "?": () => toggleHelp(true) };
+  const fn = actions[e.key.toLowerCase()];
+  if (fn) { e.preventDefault(); fn(); }
+});
+</script>
