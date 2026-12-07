@@ -1674,25 +1674,23 @@ const WORLD_PHRASE = { material: "you live fully through your senses and the peo
 // returns [{ text, line?, mount? }] — one entry per spoken sentence
 function composeSummary(r, rnd) {
   const pick = arr => arr[Math.floor(rnd() * arr.length)];
-  // kept to 3–4 short sentences
+  // kept to 3 short sentences: who you are, your mind, your destiny
   const S = [];
   const mountName = k => MOUNTS[k].name.replace(" (Sun)", "");
   const [top] = r.mounts.slice().sort((a, b) => b.value - a.value);
-  S.push({ mount: top.key, text: `You're ${TYPE_TRAIT[r.type.name]}, and your strong Mount of ${mountName(top.key)} makes you ${MOUNT_SHORT[top.key]}.` });
+  S.push({ mount: top.key, text: `You're ${TYPE_TRAIT[r.type.name]}, and ${MOUNT_SHORT[top.key]}.` });
 
-  S.push({ line: "head", text: `Your head line shows ${r.lineTraits.head}; your heart, ${r.lineTraits.heart}.` });
+  S.push({ line: "head", text: `Your head line shows ${r.lineTraits.head}.` });
 
   const sign = r.signs[0];
   const signSentence = sign && {
     mount: sign.mount === "plain" ? null : sign.mount,
     text: sign.mount === "plain" ? `Upward branches hint at ${SIGN_BRIEF["branch:plain"]}.`
-      : `${withArticle(SIGN_NAMES[sign.sign].toLowerCase()).replace(/^./, c => c.toUpperCase())} on ${mountName(sign.mount)} hints at ${SIGN_BRIEF[`${sign.sign}:${sign.mount}`] || "good things ahead"}.`,
+      : `${withArticle(SIGN_NAMES[sign.sign].toLowerCase()).replace(/^./, c => c.toUpperCase())} on ${sign.mount === "moon" ? "the Moon" : mountName(sign.mount)} hints at ${SIGN_BRIEF[`${sign.sign}:${sign.mount}`] || "good things ahead"}.`,
   };
   if (r.lineTraits.fate) S.push({ line: "fate", text: `Your fate line promises ${r.lineTraits.fate}.` });
   else if (signSentence) S.push(signSentence);
   else if (r.lineTraits.sun) S.push({ line: "sun", text: `Your Sun line promises ${r.lineTraits.sun}.` });
-
-  if (r.lineTraits.fate && signSentence) S.push(signSentence);
   else S.push({ text: pick(["A hand full of promise.", "The road ahead looks bright.", "Trust your gifts."]) });
   return S;
 }
