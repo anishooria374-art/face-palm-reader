@@ -262,8 +262,11 @@
   .email-box input::placeholder { color: var(--muted); }
   .email-box input[aria-invalid="true"] { border-color: var(--err); }
   .email-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-  #emailNote.err { color: var(--err); }
-  #emailNote.ok { color: var(--ok); }
+  #emailNote.err, #mailFirstNote.err { color: var(--err); }
+  #emailNote.ok, #mailFirstNote.ok { color: var(--ok); }
+  .mail-row { display: flex; gap: 8px; }
+  .mail-row input { flex: 1; }
+  .mail-saved { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; font-weight: 600; overflow-wrap: anywhere; }
   .seg { display: inline-flex; gap: 4px; flex-wrap: wrap; }
   .seg [aria-pressed="true"] { background: var(--brass); color: var(--on-brass); border-color: transparent; }
   .summary-card { padding: 14px 16px; border-radius: var(--r); background: linear-gradient(160deg, rgba(178, 140, 255, 0.14), transparent 70%), var(--ink-3); }
@@ -525,6 +528,18 @@
 
       <!-- PALM -->
       <div id="palmPanel" hidden style="display: contents">
+        <div class="email-box" id="mailFirst">
+          <label class="eyebrow" for="readerEmail" style="margin: 0">📧 Get your reading by email</label>
+          <form class="mail-row" id="mailFirstForm" novalidate>
+            <input type="email" id="readerEmail" placeholder="you@example.com" autocomplete="email" inputmode="email" spellcheck="false">
+            <button class="btn small primary" type="submit">Save</button>
+          </form>
+          <div class="mail-saved" id="mailSaved" hidden>
+            <span id="mailSavedText"></span>
+            <button class="btn small" type="button" id="mailChange">Change</button>
+          </div>
+          <p class="muted small" id="mailFirstNote" style="margin: 0">Add your email before you scan, and your full reading is sent to you as soon as it's ready.</p>
+        </div>
         <div id="palmIntro">
           <p class="eyebrow">Palm reading</p>
           <ol class="steps" id="steps">
@@ -1778,6 +1793,7 @@ async function readPalmOnPhoto() {
   SOUND.magic();
   // the narrator speaks its summary once the lines have finished drawing (skipped when sound is off)
   const thisReading = state.palm;
+  deliverReading(thisReading.reading);                 // email it if the person saved an address first
   setTimeout(() => { if (state.palm === thisReading && state.sound && !tourOn) startTour(); }, 2400);
   requestAnimationFrame(() => {
     const r = els.overlay.getBoundingClientRect();
@@ -2121,6 +2137,102 @@ function openLink(url, newTab) {
   if (newTab) { a.target = "_blank"; a.rel = "noopener"; }
   document.body.appendChild(a); a.click(); a.remove();
 }
+// ---------- email first: save an address, then every reading is sent there automatically ----------
+// EmailJS (emailjs.com) sends the email from the site owner's connected Gmail. Fill these in to switch it on;
+// while they're empty, the reading opens in the person's own email instead.
+const EMAILJS = { serviceId: "service_ecdqpio", templateId: "template_o91m16s", publicKey: "OGG127DYoj-roOaLW" };
+const autoEmailOn = () => !!(EMAILJS.serviceId && EMAILJS.templateId && EMAILJS.publicKey);
+let readerEmail = store.get("readerEmail", "");
+let lastSendAt = 0;
+
+function setMailFirstNote(text, kind) {
+  const n = $("mailFirstNote");
+  n.textContent = text;
+  n.className = "muted small" + (kind ? " " + kind : "");
+}
+function syncMailFirst() {
+  const saved = EMAIL_RE.test(readerEmail);
+  $("mailFirstForm").hidden = saved;
+  $("mailSaved").hidden = !saved;
+  if (saved) {
+    $("mailSavedText").textContent = "✓ " + readerEmail;
+    $("emailInput").value = readerEmail;                // prefill the manual email box too
+    setMailFirstNote(state.palm ? "Your reading goes here after each scan." : "Now scan your palm. Your reading will be sent here as soon as it's ready.");
+  } else {
+    $("readerEmail").value = readerEmail;
+    setMailFirstNote("Add your email before you scan, and your full reading is sent to you as soon as it's ready.");
+  }
+}
+$("mailFirstForm").addEventListener("submit", e => {
+  e.preventDefault();
+  const v = $("readerEmail").value.trim();
+  if (!EMAIL_RE.test(v)) {
+    $("readerEmail").setAttribute("aria-invalid", "true");
+    setMailFirstNote("Enter an email address like name@example.com.", "err");
+    return;
+  }
+  $("readerEmail").removeAttribute("aria-invalid");
+  readerEmail = v;
+  store.set("readerEmail", v);
+  syncMailFirst();
+  SOUND.click();
+  if (state.palm && state.palm.reading) deliverReading(state.palm.reading);   // already read: send it now
+});
+$("mailChange").addEventListener("click", () => {
+  readerEmail = "";
+  store.set("readerEmail", "");
+  syncMailFirst();
+  $("readerEmail").focus();
+});
+
+async function sendReadingEmail(r, to) {
+  const res = await fetch("https://api.emailjs.com/api/v1.0/email/send", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      service_id: EMAILJS.serviceId, template_id: EMAILJS.templateId, user_id: EMAILJS.publicKey,
+      template_params: {
+        to_email: to,
+        subject: `Your palm reading: ${withArticle(r.type.name)}`,
+        hand_type: r.type.name,
+        summary: r.summary.map(s => s.text).join(" "),
+        reading: readingAsText(r),
+        site_url: SITE_URL,
+      },
+    }),
+  });
+  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+}
+function offerManualEmail(message) {
+  setMailFirstNote(message, "err");
+  $("emailBox").hidden = false;
+  $("emailToggle").setAttribute("aria-expanded", "true");
+  $("emailInput").value = readerEmail;
+}
+async function deliverReading(r) {
+  if (!r || r.emailedTo === readerEmail || !EMAIL_RE.test(readerEmail)) return;
+  if (!autoEmailOn()) {
+    offerManualEmail("Automatic sending isn't switched on yet. Use the buttons below to send it from your own email.");
+    return;
+  }
+  const wait = 20000 - (Date.now() - lastSendAt);                // at most one email every 20 seconds
+  if (wait > 0) { setMailFirstNote(`Please wait ${Math.ceil(wait / 1000)} s before sending another reading.`, "err"); return; }
+  lastSendAt = Date.now();
+  const to = readerEmail;
+  setMailFirstNote(`Sending your reading to ${to}…`);
+  try {
+    await sendReadingEmail(r, to);
+    r.emailedTo = to;
+    setMailFirstNote(`✓ Sent to ${to}. Check your inbox (and your spam folder, just in case).`, "ok");
+    toast(`Reading sent to ${to}`, "📧", 3200);
+    SOUND.win();
+  } catch (err) {
+    console.error(err);
+    offerManualEmail("The reading couldn't be sent automatically. Use the buttons below to send it from your own email.");
+  }
+}
+syncMailFirst();
+
 $("emailToggle").addEventListener("click", () => {
   const box = $("emailBox"), open = box.hidden;
   box.hidden = !open;
