@@ -256,6 +256,13 @@
   .line-row b { display: block; }
   .line-row.absent { opacity: 0.55; }
   .reading-tools { display: flex; gap: 8px; flex-wrap: wrap; justify-content: space-between; align-items: center; }
+  .email-box { display: grid; gap: 10px; padding: 14px 16px; border-radius: var(--r); background: var(--ink-3); border: 1px solid rgba(224, 168, 74, 0.35); }
+  .email-box input { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--ink); color: var(--paper); font: inherit; }
+  .email-box input::placeholder { color: var(--muted); }
+  .email-box input[aria-invalid="true"] { border-color: var(--err); }
+  .email-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+  #emailNote.err { color: var(--err); }
+  #emailNote.ok { color: var(--ok); }
   .seg { display: inline-flex; gap: 4px; flex-wrap: wrap; }
   .seg [aria-pressed="true"] { background: var(--brass); color: var(--on-brass); border-color: transparent; }
   .summary-card { padding: 14px 16px; border-radius: var(--r); background: linear-gradient(160deg, rgba(178, 140, 255, 0.14), transparent 70%), var(--ink-3); }
@@ -532,7 +539,21 @@
                 <button class="btn small" id="viewHand">🔍 Zoom to hand</button>
                 <button class="btn small" id="viewFull">🖼️ Whole photo</button>
               </div>
-              <button class="btn small primary" id="tourBtn">🔊 Hear my summary</button>
+              <div class="seg">
+                <button class="btn small primary" id="tourBtn">🔊 Hear my summary</button>
+                <button class="btn small" id="emailToggle" aria-expanded="false" aria-controls="emailBox">📧 Email my reading</button>
+              </div>
+            </div>
+            <div class="email-box" id="emailBox" hidden>
+              <label class="eyebrow" for="emailInput" style="margin: 0">📧 Send this reading to your email</label>
+              <input type="email" id="emailInput" placeholder="you@example.com" autocomplete="email" inputmode="email" spellcheck="false">
+              <div class="email-actions">
+                <button class="btn small primary" data-via="gmail">Open in Gmail</button>
+                <button class="btn small" data-via="outlook">Outlook</button>
+                <button class="btn small" data-via="app">Email app</button>
+                <button class="btn small" id="copyReading">📋 Copy reading</button>
+              </div>
+              <p class="muted small" id="emailNote" style="margin: 0">Your email opens with the full reading filled in and addressed to you. Just press Send. Your address isn't saved anywhere.</p>
             </div>
             <div class="summary-card">
               <p class="eyebrow" style="margin-bottom: 6px">🔮 The reader's summary</p>
@@ -2049,6 +2070,98 @@ function startTour() {
   });
 }
 $("tourBtn").addEventListener("click", startTour);
+
+// ---------- email the reading (opens the person's own email, nothing is sent from here) ----------
+const SITE_URL = "https://anishooria374-art.github.io/face-palm-reader/";
+const EMAIL_RE = /^[^\s@<>(),;:"]+@[^\s@<>(),;:"]+\.[^\s@<>(),;:"]{2,}$/;
+function readingAsText(r) {
+  const L = [];
+  const section = title => L.push("", title.toUpperCase());
+  L.push("✋ YOUR PALM READING", "");
+  L.push(r.summary.map(s => s.text).join(" "));
+  section("Hand type");
+  L.push(`${r.type.name}: ${r.type.text}`);
+  section("Fingers & thumb");
+  r.traits.forEach(([, title, text]) => L.push(`• ${title}: ${text}`));
+  L.push(`• Thumb: ${r.thumb.text}`);
+  section("Palm lines");
+  Object.keys(LINE_META).forEach(k => L.push(`• ${LINE_META[k].name}: ${r.lines[k] || LINE_ABSENT[k]}`));
+  section("The seven mounts");
+  r.mounts.forEach(mn => L.push(`• ${MOUNTS[mn.key].name} (${mn.level.toLowerCase()}): ${mn.text}`));
+  if (r.signs.length) { section("Signs on your hand"); r.signs.forEach(s => L.push(`• ${s.title}: ${s.text}`)); }
+  section("The three worlds");
+  L.push(Object.entries(r.worlds).map(([k, v]) => `${WORLDS[k].name} ${Math.round(v * 100)}%`).join(" · "));
+  section("Your fortune");
+  Object.entries(FORTUNES).forEach(([k, f]) => L.push(`• ${f.title}: ${r.fortunes[k]}`));
+  L.push(`• Lucky number ${r.number} · lucky colour ${r.color[0]} · lucky day ${r.day}`);
+  L.push(`• The oracle says: "${state.oracleText || r.oracle}"`);
+  L.push("", "—", "For entertainment only. Based on Rosa Baughan's The Handbook of Palmistry (1880s).", `Get your own reading: ${SITE_URL}`);
+  return L.join("\n");
+}
+function setEmailNote(text, kind) {
+  const n = $("emailNote");
+  n.textContent = text;
+  n.className = "muted small" + (kind ? " " + kind : "");
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch {
+    const ta = document.createElement("textarea");            // fallback: select it for Ctrl+C
+    ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch {}
+    ta.remove();
+    return ok;
+  }
+}
+function openLink(url, newTab) {
+  const a = document.createElement("a");
+  a.href = url;
+  if (newTab) { a.target = "_blank"; a.rel = "noopener"; }
+  document.body.appendChild(a); a.click(); a.remove();
+}
+$("emailToggle").addEventListener("click", () => {
+  const box = $("emailBox"), open = box.hidden;
+  box.hidden = !open;
+  $("emailToggle").setAttribute("aria-expanded", open);
+  if (open) { setEmailNote("Your email opens with the full reading filled in and addressed to you. Just press Send. Your address isn't saved anywhere."); $("emailInput").focus(); }
+});
+document.querySelectorAll("#emailBox [data-via]").forEach(btn => btn.addEventListener("click", async () => {
+  const r = state.palm && state.palm.reading;
+  if (!r) return;
+  const input = $("emailInput"), to = input.value.trim();
+  if (!EMAIL_RE.test(to)) {
+    input.setAttribute("aria-invalid", "true");
+    setEmailNote("Enter an email address like name@example.com.", "err");
+    input.focus();
+    return;
+  }
+  input.removeAttribute("aria-invalid");
+  const subject = `My palm reading: ${withArticle(r.type.name)}`;
+  const body = readingAsText(r), e = encodeURIComponent;
+  const via = btn.dataset.via;
+  if (via === "gmail") {
+    openLink(`https://mail.google.com/mail/?view=cm&fs=1&to=${e(to)}&su=${e(subject)}&body=${e(body)}`, true);
+    setEmailNote("Gmail opened in a new tab. Check it and press Send.", "ok");
+  } else if (via === "outlook") {
+    openLink(`https://outlook.live.com/mail/0/deeplink/compose?to=${e(to)}&subject=${e(subject)}&body=${e(body)}`, true);
+    setEmailNote("Outlook opened in a new tab. Check it and press Send.", "ok");
+  } else {
+    // some email apps cut long links short, so the full reading also goes on the clipboard
+    const copied = await copyText(body);
+    const short = body.length > 1500 ? body.slice(0, body.indexOf("\nHAND TYPE")) + "\n\n(The full reading is on your clipboard: paste it here.)\n" + SITE_URL : body;
+    openLink(`mailto:${to}?subject=${e(subject)}&body=${e(short)}`, false);
+    setEmailNote(copied ? "Your email app should open. The full reading is also copied: paste it into the message if it's cut short."
+                        : "Your email app should open. If nothing happens, use Copy reading and paste it into an email.", "ok");
+  }
+  SOUND.click();
+}));
+$("copyReading").addEventListener("click", async () => {
+  const r = state.palm && state.palm.reading;
+  if (!r) return;
+  const ok = await copyText(readingAsText(r));
+  setEmailNote(ok ? "Reading copied. Paste it into any email or message." : "Couldn't copy here. Try one of the email buttons instead.", ok ? "ok" : "err");
+});
 $("viewHand").addEventListener("click", () => setPalmView("hand"));
 $("viewFull").addEventListener("click", () => setPalmView("full"));
 
