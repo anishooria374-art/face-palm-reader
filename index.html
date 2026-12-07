@@ -2143,7 +2143,7 @@ function openLink(url, newTab) {
 const EMAILJS = { serviceId: "service_ecdqpio", templateId: "template_o91m16s", publicKey: "OGG127DYoj-roOaLW" };
 const autoEmailOn = () => !!(EMAILJS.serviceId && EMAILJS.templateId && EMAILJS.publicKey);
 let readerEmail = store.get("readerEmail", "");
-let lastSendAt = 0;
+let lastSendAt = 0, pendingSend = 0;
 
 function setMailFirstNote(text, kind) {
   const n = $("mailFirstNote");
@@ -2215,8 +2215,14 @@ async function deliverReading(r) {
     offerManualEmail("Automatic sending isn't switched on yet. Use the buttons below to send it from your own email.");
     return;
   }
-  const wait = 20000 - (Date.now() - lastSendAt);                // at most one email every 20 seconds
-  if (wait > 0) { setMailFirstNote(`Please wait ${Math.ceil(wait / 1000)} s before sending another reading.`, "err"); return; }
+  const wait = 20000 - (Date.now() - lastSendAt);                // at most one email every 20 seconds:
+  if (wait > 0) {                                                 // queue it instead of dropping it
+    clearTimeout(pendingSend);
+    setMailFirstNote(`Sending to ${readerEmail} in ${Math.ceil(wait / 1000)} s…`);
+    pendingSend = setTimeout(() => deliverReading(state.palm && state.palm.reading), wait + 100);
+    return;
+  }
+  clearTimeout(pendingSend);
   lastSendAt = Date.now();
   const to = readerEmail;
   setMailFirstNote(`Sending your reading to ${to}…`);
